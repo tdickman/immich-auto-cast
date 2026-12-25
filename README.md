@@ -92,8 +92,9 @@ Each `[[outputs]]` table accepts:
 
 - `resolution`: `720p` (default), `1080p` or `4k`.
 - `photo_fit`: `fit` keeps the whole image with black borders, `blur` fills the borders with a darkened, blurred copy, and `fill` crops from the centre to cover the frame.
-- `pair_portraits`: when enabled, automatic rotation places two consecutive portrait photos side by side. A landscape, missing or unreadable second photo leaves the first photo full-screen. Captions, current-photo controls, history and replay refer to the left photo. Explicit next and seek commands show a single photo.
+- `pair_portraits`: when enabled, automatic rotation pairs a portrait with the first usable portrait among the next eight photos. Intervening photos stay in order. If no match is found within three seconds, the portrait appears alone. Captions, current-photo controls, history and replay refer to the left photo. Explicit next and seek commands show a single photo.
 - `show_date` and `show_location`: independently toggle the capture date and location (both default to true). `show_device_time` adds the service host's local time at rendering; a paused frame keeps its original time. Guest metadata permissions are separate.
+- The clock and captions use Lato with a soft corner fade. The Pi installer includes `fonts-lato`. On existing Debian installations, `sudo apt install fonts-lato` enables the same typography. Without it the renderer uses DejaVu Sans or Pillow's default font.
 - `caption_size`: `small`, `medium` or `large`. `caption_position`: `bottom-right` (default), `bottom-left`, `top-right` or `top-left`. When the QR uses the same corner, the captions move to the other end of that side.
 - `web_qr_every`: show the QR on the first frame and every N frames thereafter (1–100, default 1). The count resets on restart or reconfiguration. `web_qr_caption` adds the scan prompt. Both require `show_web_qr`; hiding the code between frames leaves guest access enabled.
 

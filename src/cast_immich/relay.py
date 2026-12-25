@@ -76,7 +76,7 @@ class QrPlacement:
 DEFAULT_QR_PLACEMENT = QrPlacement(2, "bottom-left", 36, 36, 75, False, 4)
 
 
-type FrameKey = tuple[UUID, QrPlacement | None, str | None, Presentation, UUID | None]
+type FrameKey = tuple[UUID, QrPlacement | None, str | None, Presentation, tuple[UUID, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +158,7 @@ class ImageRelay:
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
         presentation: Presentation = DEFAULT_PRESENTATION,
-        companion: UUID | None = None,
+        companions: tuple[UUID, ...] = (),
     ) -> None:
         """Fetch and normalize an image before the receiver needs it."""
         if isinstance(asset, Asset) and asset.media_type is MediaType.VIDEO:
@@ -176,7 +176,7 @@ class ImageRelay:
             web_qr_quiet_zone=web_qr_quiet_zone,
             show_device_time=show_device_time,
             presentation=presentation,
-            companion=companion,
+            companions=companions,
         )
 
     preload_media = preload
@@ -196,7 +196,7 @@ class ImageRelay:
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
         presentation: Presentation = DEFAULT_PRESENTATION,
-        companion: UUID | None = None,
+        companions: tuple[UUID, ...] = (),
     ) -> tuple[str, str]:
         if self._closed:
             raise AssetUnavailable("media relay is closed")
@@ -216,7 +216,7 @@ class ImageRelay:
                 web_qr_quiet_zone=web_qr_quiet_zone,
                 show_device_time=show_device_time,
                 presentation=presentation,
-                companion=companion,
+                companions=companions,
             )
             if media.media_type is MediaType.IMAGE
             else None
@@ -252,7 +252,7 @@ class ImageRelay:
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
         presentation: Presentation = DEFAULT_PRESENTATION,
-        companion: UUID | None = None,
+        companions: tuple[UUID, ...] = (),
     ) -> Preview:
         if self._closed:
             raise AssetUnavailable("image relay is closed")
@@ -271,7 +271,7 @@ class ImageRelay:
             else None
         )
         device_time = datetime.now().astimezone().strftime("%H:%M") if show_device_time else None
-        key: FrameKey = (asset_id, placement, device_time, presentation, companion)
+        key: FrameKey = (asset_id, placement, device_time, presentation, companions)
         preview = self._previews.get(key)
         if preview is not None:
             self._previews.move_to_end(key)
@@ -299,7 +299,7 @@ class ImageRelay:
         placement: QrPlacement | None,
         device_time: str | None,
         presentation: Presentation,
-        companion: UUID | None,
+        companions: tuple[UUID, ...],
     ) -> Preview:
         async with self._semaphore:
             preview = await self._source.fetch_preview(asset_id, self._settings.max_response_bytes)
@@ -322,19 +322,33 @@ class ImageRelay:
                         location = await fetch_location(asset_id)
                     except Exception:
                         logger.warning("asset_location_fetch_failed")
-            second = None
+            right = None
+            companion = None
             if (
                 presentation.pair_portraits
-                and companion
-                and companion != asset_id
+                and companions
                 and await asyncio.to_thread(_portrait, preview)
             ):
                 try:
-                    second = await self._source.fetch_preview(
-                        companion, self._settings.max_response_bytes
-                    )
-                except Exception:
-                    logger.warning("companion_preview_unavailable")
+                    async with asyncio.timeout(3):
+                        for candidate in dict.fromkeys(companions):
+                            if candidate == asset_id:
+                                continue
+                            try:
+                                second = await self._source.fetch_preview(
+                                    candidate, self._settings.max_response_bytes
+                                )
+                                right = await asyncio.to_thread(
+                                    _portrait_panel, second, presentation
+                                )
+                            except Exception:
+                                logger.warning("companion_preview_unavailable")
+                                continue
+                            if right is not None:
+                                companion = candidate
+                                break
+                except TimeoutError:
+                    logger.debug("portrait_lookahead_timed_out")
             if placement:
                 scale = presentation.dimensions[1] / 720
                 placement = replace(
@@ -357,7 +371,7 @@ class ImageRelay:
                 placement,
                 device_time,
                 presentation,
-                second,
+                right,
                 companion,
             )
 
@@ -497,7 +511,13 @@ def _portrait(preview: Preview) -> bool:
         return False
 
 
-def _panel(preview: Preview, size: tuple[int, int], style: str) -> Image.Image:
+@dataclass(frozen=True, slots=True)
+class _Panel:
+    photo: Image.Image
+    background: Image.Image | None = None
+
+
+def _panel(preview: Preview, size: tuple[int, int], style: str) -> _Panel:
     with Image.open(io.BytesIO(preview.body)) as source:
         if source.width * source.height > MAX_IMAGE_PIXELS:
             raise AssetUnavailable("asset preview dimensions exceed the safety limit")
@@ -505,19 +525,43 @@ def _panel(preview: Preview, size: tuple[int, int], style: str) -> Image.Image:
         if image.mode != "RGB":
             image = image.convert("RGB")
         if style == "fill":
-            return ImageOps.fit(image, size, Image.Resampling.LANCZOS)
-        # Blur a small copy to keep large frames inexpensive on the Pi.
+            return _Panel(ImageOps.fit(image, size, Image.Resampling.LANCZOS))
+        background = None
         if style == "blur":
-            small = ImageOps.fit(image, (size[0] // 8, size[1] // 8))
-            background = small.filter(ImageFilter.GaussianBlur(size[1] / 200))
-            canvas = background.point(lambda x: x * 0.6).resize(size)
-        else:
-            canvas = Image.new("RGB", size, "black")
+            background = ImageOps.fit(image, (size[0] // 8, size[1] // 8))
         scale = min(size[0] / image.width, size[1] / image.height)
         fitted = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
         photo = image.resize(fitted, Image.Resampling.LANCZOS)
-        canvas.paste(photo, ((size[0] - photo.width) // 2, (size[1] - photo.height) // 2))
-        return canvas
+        return _Panel(photo, background)
+
+
+def _compose_panels(size: tuple[int, int], panels: tuple[_Panel, ...]) -> Image.Image:
+    if len(panels) == 1 and panels[0].photo.size == size:
+        return panels[0].photo
+    width, height = size
+    step = width // len(panels)
+    if panels[0].background is not None:
+        # Blur across the join at low resolution, before adding either sharp photo.
+        small = Image.new("RGB", (width // 8, height // 8))
+        for index, panel in enumerate(panels):
+            if panel.background is not None:
+                small.paste(panel.background, (index * step // 8, 0))
+        background = small.filter(ImageFilter.GaussianBlur(height / 200))
+        canvas = background.point(lambda x: x * 0.6).resize(size)
+    else:
+        canvas = Image.new("RGB", size, "black")
+    for index, panel in enumerate(panels):
+        photo = panel.photo
+        x = index * step + (step - photo.width) // 2
+        canvas.paste(photo, (x, (height - photo.height) // 2))
+    return canvas
+
+
+def _portrait_panel(preview: Preview, presentation: Presentation) -> _Panel | None:
+    if preview.content_type not in ALLOWED_IMAGE_TYPES or not _portrait(preview):
+        return None
+    width, height = presentation.dimensions
+    return _panel(preview, (width // 2, height), presentation.photo_fit)
 
 
 def _normalize_preview(
@@ -528,30 +572,19 @@ def _normalize_preview(
     qr_placement: QrPlacement | None = None,
     device_time: str | None = None,
     presentation: Presentation = DEFAULT_PRESENTATION,
-    second: Preview | None = None,
+    right: _Panel | None = None,
     companion: UUID | None = None,
 ) -> Preview:
     size = presentation.dimensions
     half = (size[0] // 2, size[1])
-    right = None
-    if second and second.content_type in ALLOWED_IMAGE_TYPES and _portrait(second):
-        try:
-            right = _panel(second, half, presentation.photo_fit)
-        except (OSError, ValueError, AssetUnavailable, Image.DecompressionBombError):
-            logger.warning("companion_render_failed")
     try:
-        if right is None:
-            image = _panel(preview, size, presentation.photo_fit)
-        else:
-            image = Image.new("RGB", size)
-            image.paste(_panel(preview, half, presentation.photo_fit), (0, 0))
-            image.paste(right, (half[0], 0))
+        left = _panel(preview, half if right else size, presentation.photo_fit)
+        image = _compose_panels(size, (left, right) if right else (left,))
         position = presentation.caption_position
         if web_qr is not None and qr_placement is not None:
             if position == qr_placement.position:
                 edge, side = position.split("-")
                 position = ("top-" if edge == "bottom" else "bottom-") + side
-            _draw_web_qr(image, web_qr, qr_placement, presentation.web_qr_caption)
         _draw_metadata(
             image,
             location if presentation.show_location else None,
@@ -560,6 +593,8 @@ def _normalize_preview(
             position,
             presentation.caption_size,
         )
+        if web_qr is not None and qr_placement is not None:
+            _draw_web_qr(image, web_qr, qr_placement, presentation.web_qr_caption)
         output = io.BytesIO()
         if qr_placement is not None and qr_placement.lossless:
             image.save(output, format="PNG", optimize=True)
@@ -572,6 +607,22 @@ def _normalize_preview(
     return RenderedFrame(output.getvalue(), content_type, companion if right else None)
 
 
+type CaptionFont = ImageFont.FreeTypeFont | ImageFont.ImageFont
+
+
+def _caption_font(pixels: int, *, emphasis: bool = False) -> CaptionFont:
+    weight = "Semibold" if emphasis else "Regular"
+    for path in (
+        f"/usr/share/fonts/truetype/lato/Lato-{weight}.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
+        try:
+            return ImageFont.truetype(path, pixels)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=pixels)
+
+
 def _draw_metadata(
     image: Image.Image,
     location: str | None,
@@ -580,60 +631,58 @@ def _draw_metadata(
     position: str = "bottom-right",
     size: str = "medium",
 ) -> None:
-    labels = [
-        " ".join(value.split())[:120] for value in (location, date) if value and value.strip()
-    ]
-    if not labels and not device_time:
-        return
-    draw = ImageDraw.Draw(image, "RGBA")
-    factor = {"small": 0.75, "medium": 1, "large": 1.4}[size]
-    font = ImageFont.load_default(size=round(image.height / 28 * factor))
-    time_font = ImageFont.load_default(size=round(image.height / 22 * factor))
-    padding = image.height // 80
+    scale = image.height / 720 * {"small": 0.8, "medium": 1, "large": 1.3}[size]
     margin = image.height // 18
-    available_width = image.width // 2 - margin - 2 * padding
-    for index, label in enumerate(labels):
-        while len(label) > 4 and draw.textlength(label, font=font) > available_width:
-            label = f"{label[:-4].rstrip()}..."
-        labels[index] = label
-    align = "left" if position.endswith("left") else "right"
-    text = "\n".join(labels)
-    spacing = padding // 2
-    box = draw.multiline_textbbox((0, 0), text, font=font, spacing=spacing, align=align)
-    width = box[2] - box[0] + 2 * padding
-    height = box[3] - box[1] + 2 * padding if labels else 0
-    clock_box = draw.textbbox((0, 0), device_time or "", font=time_font)
-    clock_height = clock_box[3] - clock_box[1] if device_time else 0
-    gap = padding * 4 // 3 if labels and device_time else 0
-    top = (
-        margin
-        if position.startswith("top")
-        else image.height - margin - height - gap - clock_height
-    )
-    if device_time:
-        x = margin if align == "left" else image.width - margin - (clock_box[2] - clock_box[0])
-        draw.text(
-            (x, top - clock_box[1]),
-            device_time,
-            font=time_font,
-            fill=(255, 255, 255, 220),
-            stroke_width=max(1, padding // 4),
-            stroke_fill=(0, 0, 0, 150),
-        )
-        top += clock_height + gap
-    if labels:
-        left = margin if align == "left" else image.width - margin - width
-        draw.rounded_rectangle(
-            (left, top, left + width, top + height), radius=padding, fill=(0, 0, 0, 155)
-        )
-        draw.multiline_text(
-            (left + padding, top + padding - box[1]),
-            text,
-            font=font,
-            fill=(255, 255, 255, 235),
-            spacing=spacing,
-            align=align,
-        )
+    available = image.width // 2 - margin * 2
+    rows: list[tuple[str, CaptionFont, int, int, int, int, int]] = []
+    height = width = 0
+    for value, pixels, gap, opacity, emphasis in (
+        (device_time, 48, 0, 255, False),
+        (location, 26, 15, 255, True),
+        (date, 22, 9 if location else 15, 235, False),
+    ):
+        if not value or not value.strip():
+            continue
+        text = " ".join(value.split())[:120]
+        font = _caption_font(round(pixels * scale), emphasis=emphasis)
+        while len(text) > 1 and font.getlength(text) > available:
+            text = text.removesuffix("…")[:-1].rstrip() + "…"
+        # Align visible letter edges, accounting for each font's bearings and descenders.
+        x0, y0, x1, y1 = map(round, font.getbbox(text))
+        if rows:
+            height += round(gap * scale)
+        rows.append((text, font, x0, y0, x1 - x0, height, opacity))
+        height += y1 - y0
+        width = max(width, x1 - x0)
+    if not rows:
+        return
+
+    # Feather the corner locally so bright areas stay legible without a visible box.
+    w = min(image.width, width + margin + round(190 * scale))
+    h = height + margin + round(150 * scale)
+    left = position.endswith("left")
+    top = position.startswith("top")
+    origin = (0 if left else image.width - w, 0 if top else image.height - h)
+    bounds = (*origin, origin[0] + w, origin[1] + h)
+    corner = image.crop(bounds)
+    shade = Image.radial_gradient("L").crop((0, 0, 128, 128))
+    shade = shade.point(lambda r: 170 * max(0, 1 - (r / 180) ** 3) ** 2).resize((w, h))
+    if left:
+        shade = ImageOps.mirror(shade)
+    if top:
+        shade = ImageOps.flip(shade)
+    corner.paste("black", (0, 0, w, h), shade)
+    ink = Image.new("L", (w, h))
+    draw = ImageDraw.Draw(ink)
+    for text, font, x0, y0, row_width, offset, opacity in rows:
+        x = margin if left else w - margin - row_width
+        y = (margin if top else h - margin - height) + offset
+        draw.text((x - x0, y - y0), text, font=font, fill=opacity)
+    shadow = ink.filter(ImageFilter.GaussianBlur(2.5 * scale))
+    dy = round(2 * scale)
+    corner.paste("black", (0, dy, w, h + dy), shadow)
+    corner.paste("white", (0, 0, w, h), ink)
+    image.paste(corner, origin)
 
 
 def _draw_location(image: Image.Image, location: str) -> None:

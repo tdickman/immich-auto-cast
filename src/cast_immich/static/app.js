@@ -689,7 +689,7 @@ function makeOutputSettingsRow(output) {
     outputField("Photo layout", "photo_fit", output.photo_fit ?? "fit", {
       choices: { fit: "Fit · black borders", blur: "Fit · blurred background", fill: "Fill · crop to screen" },
     }),
-    outputField("Pair consecutive portraits", "pair_portraits", output.pair_portraits),
+    outputField("Pair nearby portraits", "pair_portraits", output.pair_portraits),
     outputField("Caption size", "caption_size", output.caption_size ?? "medium", {
       choices: { small: "Small", medium: "Medium", large: "Large" },
     }),

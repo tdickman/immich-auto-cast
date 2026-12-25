@@ -205,10 +205,11 @@ async def test_qr_placement_is_forwarded_to_media_relay() -> None:
 async def test_periodic_qr_and_pair_consumption() -> None:
     companion = Asset(UUID(int=12))
     third = Asset(UUID(int=13))
+    landscape = Asset(UUID(int=14))
 
     class PairRelay(Relay):
         async def mint_media(self, asset: Asset, **options: object) -> tuple[str, str]:
-            assert options["companion"] == companion.id
+            assert options["companions"][:3] == (landscape.id, companion.id, third.id)
             assert options["show_web_qr"]
             return await self.mint(asset.id)
 
@@ -227,14 +228,15 @@ async def test_periodic_qr_and_pair_consumption() -> None:
     coordinator = Coordinator(
         asyncio.Queue(), Selector(), PairRelay(), Cast(), settings, INSTALLATION_ID, 15
     )
-    coordinator._upcoming.extend([Asset(ASSET_ID), companion, third])
+    coordinator._upcoming.extend([Asset(ASSET_ID), landscape, companion, third])
     await coordinator._prepare(1, 1, "idle")
     prepared = await coordinator.queue.get()
-    assert prepared.upcoming[0] == third
-    assert not coordinator._frame_options(None, preload=True).get("show_web_qr")
+    assert prepared.upcoming[:2] == (landscape, third)
+    assert companion not in prepared.upcoming
+    assert not coordinator._frame_options(preload=True).get("show_web_qr")
     coordinator._confirmed_frames = 2
-    assert not coordinator._frame_options(None).get("show_web_qr")
-    assert coordinator._frame_options(None, preload=True)["show_web_qr"]
+    assert not coordinator._frame_options().get("show_web_qr")
+    assert coordinator._frame_options(preload=True)["show_web_qr"]
 
 
 def event(

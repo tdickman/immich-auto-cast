@@ -41,7 +41,7 @@ def test_metadata_stays_inside_title_safe_right_margin() -> None:
     assert bounds[2] <= image.width - min(image.size) // 20 + 1
 
 
-def test_device_time_floats_above_metadata_without_extra_decoration() -> None:
+def test_device_time_floats_above_metadata() -> None:
     original = Image.new("RGB", (1280, 720), "black")
     plain = original.copy()
     timed = original.copy()
@@ -57,6 +57,21 @@ def test_device_time_floats_above_metadata_without_extra_decoration() -> None:
     time_area = timed.crop((900, timed_bounds[1], 1280, plain_bounds[1]))
     assert any(min(pixel) > 150 for pixel in time_area.get_flattened_data())
     assert all(max(pixel) - min(pixel) <= 2 for pixel in time_area.get_flattened_data())
+
+
+@pytest.mark.parametrize("corner", ["top-left", "bottom-left", "top-right", "bottom-right"])
+def test_caption_fade_is_local_and_keeps_bright_photos_readable(corner: str) -> None:
+    image = Image.new("RGB", (1280, 720), "white")
+    _draw_metadata(image, None, "September 14, 2023", "21:41", corner)
+    if corner.endswith("right"):
+        image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    if corner.startswith("bottom"):
+        image = image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    assert image.crop((640, 0, 1280, 720)).getextrema()[0] == (255, 255)
+    assert image.crop((0, 360, 1280, 720)).getextrema()[0] == (255, 255)
+    low, high = image.crop((40, 40, 260, 135)).getextrema()[0]
+    assert low < 115 and high > 235
+    assert image.getpixel((0, 0))[0] < image.getpixel((200, 0))[0] < 255
 
 
 def test_web_qr_keeps_standard_polarity_while_surround_adapts() -> None:
@@ -237,7 +252,9 @@ async def test_pair_only_when_both_portraits_are_available(shape: tuple[int, int
 
     relay = ImageRelay(settings(), PairSource(Preview(image_bytes((10, 20)), "image/png")))
     url, _ = await relay.mint(
-        ASSET_ID, presentation=Presentation(pair_portraits=True), companion=companion
+        ASSET_ID,
+        presentation=Presentation(pair_portraits=True, photo_fit="blur"),
+        companions=(companion,),
     )
     paired = shape == (20, 40)
     assert relay.companion_for(url) == (companion if paired else None)
@@ -246,8 +263,40 @@ async def test_pair_only_when_both_portraits_are_available(shape: tuple[int, int
         if paired:
             assert image.getpixel((320, 360))[0] > 250
             assert image.getpixel((960, 360))[2] > 250
+            # The red and blue backdrops should mix smoothly across the centre.
+            before = image.getpixel((639, 360))
+            after = image.getpixel((640, 360))
+            assert min(before[0], before[2], after[0], after[2]) > 45
+            assert max(abs(a - b) for a, b in zip(before, after, strict=True)) < 12
         else:
             assert image.getpixel((640, 360))[0] > 250
+
+
+async def test_portrait_lookahead_skips_invalid_and_landscape_and_reuses_preload() -> None:
+    unavailable, landscape, broken, match, later = (UUID(int=i) for i in range(1, 6))
+    fetched = []
+
+    class QueueSource(Source):
+        async def fetch_preview(self, asset_id: UUID, max_bytes: int | None = None) -> Preview:
+            fetched.append(asset_id)
+            if asset_id == unavailable:
+                raise OSError("offline")
+            if asset_id == landscape:
+                return Preview(image_bytes((20, 10)), "image/png")
+            if asset_id == broken:
+                return Preview(b"broken", "image/png")
+            return self.preview
+
+    relay = ImageRelay(settings(), QueueSource(Preview(image_bytes((10, 20)), "image/png")))
+    presentation = Presentation(pair_portraits=True)
+    queue = (ASSET_ID, unavailable, landscape, landscape, broken, match, later)
+    await relay.preload(ASSET_ID, presentation=presentation, companions=queue)
+    url, _ = await relay.mint(ASSET_ID, presentation=presentation, companions=queue)
+    assert relay.companion_for(url) == match
+    assert fetched == [ASSET_ID, unavailable, landscape, broken, match]
+    url, _ = await relay.mint(landscape, presentation=presentation, companions=(match,))
+    assert relay.companion_for(url) is None
+    assert fetched[-1] == landscape
 
 
 def test_caption_visibility_and_qr_collision() -> None:

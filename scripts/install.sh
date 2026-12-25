@@ -45,7 +45,7 @@ sudo -u "$APP_USER" git -C "$APP_DIR" remote get-url origin >/dev/null 2>&1 \
     || fail "the checkout must have an origin remote for updates"
 
 sudo apt-get update
-sudo apt-get install -y ca-certificates curl git
+sudo apt-get install -y ca-certificates curl git fonts-lato
 
 UV_BIN="$APP_HOME/.local/bin/uv"
 if [[ ! -x "$UV_BIN" ]]; then

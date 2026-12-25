@@ -33,6 +33,10 @@ from .immich import (
 
 logger = logging.getLogger(__name__)
 
+# A ten-photo queue has eight candidates left after a pair and the next primary.
+# Use the same window at preload and display time, even after a queue refill.
+PORTRAIT_LOOKAHEAD = 8
+
 
 class State(StrEnum):
     UNAVAILABLE = "unavailable"
@@ -95,7 +99,7 @@ class Relay(Protocol):
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
         presentation: Presentation = DEFAULT_PRESENTATION,
-        companion: UUID | None = None,
+        companions: tuple[UUID, ...] = (),
     ) -> None: ...
 
     async def mint_media(
@@ -113,7 +117,7 @@ class Relay(Protocol):
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
         presentation: Presentation = DEFAULT_PRESENTATION,
-        companion: UUID | None = None,
+        companions: tuple[UUID, ...] = (),
     ) -> tuple[str, str]: ...
 
     def confirm(self, url: str) -> None: ...
@@ -976,10 +980,12 @@ class Coordinator:
             while candidates:
                 asset = candidates.pop(0)
                 try:
-                    companion = candidates[0] if candidates and mode != "next" else None
-                    url, content_type = await self._mint(asset, companion)
-                    if companion and self._companion_for(url) == companion.id:
-                        candidates.pop(0)
+                    upcoming = tuple(candidates[:PORTRAIT_LOOKAHEAD]) if mode != "next" else ()
+                    url, content_type = await self._mint(asset, upcoming)
+                    if paired := self._companion_for(url):
+                        candidates = [
+                            candidate for candidate in candidates if candidate.id != paired
+                        ]
                 except AssetUnavailable:
                     candidates = [candidate for candidate in candidates if candidate.id != asset.id]
                     discard = getattr(self._selector, "discard_asset", None)
@@ -1030,9 +1036,7 @@ class Coordinator:
             if self._preload is not None:
                 self._preload.cancel()
             self._preload = asyncio.create_task(
-                self._preload_next(
-                    self._upcoming[0], self._upcoming[1] if len(self._upcoming) > 1 else None
-                ),
+                self._preload_next(event.upcoming[0], event.upcoming[1 : 1 + PORTRAIT_LOOKAHEAD]),
                 name="immich-next-media-preload",
             )
         self._prepared = event
@@ -1043,15 +1047,15 @@ class Coordinator:
         return lookup(url) if lookup else None
 
     def _frame_options(
-        self, companion: Asset | None, *, preload: bool = False
+        self, upcoming: tuple[Asset, ...] = (), *, preload: bool = False
     ) -> dict[str, object]:
         settings = self._settings
         presentation = settings.presentation
         options: dict[str, object] = {}
         if presentation != DEFAULT_PRESENTATION:
             options["presentation"] = presentation
-        if presentation.pair_portraits and companion and companion.media_type is MediaType.IMAGE:
-            options["companion"] = companion.id
+        if presentation.pair_portraits and upcoming:
+            options["companions"] = tuple(a.id for a in upcoming if a.media_type is MediaType.IMAGE)
         frame = self._confirmed_frames + int(preload)
         show_qr = settings.show_web_qr and frame % presentation.web_qr_every == 0
         if show_qr or settings.show_device_time:
@@ -1069,11 +1073,11 @@ class Coordinator:
             )
         return options
 
-    async def _preload_next(self, asset: Asset, companion: Asset | None = None) -> None:
+    async def _preload_next(self, asset: Asset, upcoming: tuple[Asset, ...] = ()) -> None:
         try:
             preload_media = getattr(self._relay, "preload_media", None)
             if preload_media is not None:
-                await preload_media(asset, **self._frame_options(companion, preload=True))
+                await preload_media(asset, **self._frame_options(upcoming, preload=True))
             elif asset.media_type is MediaType.IMAGE:
                 await self._relay.preload(asset.id)
         except (asyncio.CancelledError, Exception) as error:
@@ -1081,10 +1085,10 @@ class Coordinator:
                 raise
             logger.warning("next_image_preload_failed")
 
-    async def _mint(self, asset: Asset, companion: Asset | None = None) -> tuple[str, str]:
+    async def _mint(self, asset: Asset, upcoming: tuple[Asset, ...] = ()) -> tuple[str, str]:
         mint_media = getattr(self._relay, "mint_media", None)
         if mint_media is not None:
-            url, content_type = await mint_media(asset, **self._frame_options(companion))
+            url, content_type = await mint_media(asset, **self._frame_options(upcoming))
             return str(url), str(content_type)
         return await self._relay.mint(asset.id)
 
