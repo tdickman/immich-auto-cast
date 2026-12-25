@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 
 from .coordinator import Command, CommandResult, State
 from .history import HistoryError
-from .immich import ImmichError
+from .immich import AssetUnavailable, ImmichError, PhotoSource, SourceKind
 from .invites import Invites
 from .runtime import RuntimeSupervisor, ServiceGraph
 
@@ -170,6 +170,7 @@ class Guests:
                         if other.room == room and current in other.hearts
                     ),
                     "source": str(c.source.id) if str(c.source.id) in approved else "",
+                    "search_query": c.search_query,
                 }
             )
         asset = UUID(req.query["id"]) if "id" in req.query else None
@@ -204,6 +205,19 @@ class Guests:
             return web.json_response({})
         if not allowed:
             raise web.HTTPForbidden
+        if action == "search":
+            body = await req.json()
+            query = body.get("query") if isinstance(body, dict) else None
+            if not isinstance(query, str) or not 1 <= len(query.strip()) <= 200:
+                raise web.HTTPBadRequest
+            source = PhotoSource(SourceKind.SEARCH, query=query.strip())
+            try:
+                await graph.check_guest_search(source)
+            except AssetUnavailable:
+                raise web.HTTPUnprocessableEntity from None
+            if not await graph.select_source(room, source):
+                raise web.HTTPConflict
+            return web.json_response({})
         key = secrets.token_hex(16)
         if action in {"next", "pause", "enable"}:
             result = await graph.command(room, Command(action), key)

@@ -670,7 +670,7 @@ function makeOutputSettingsRow(output) {
   );
   const hint = document.createElement("p");
   hint.className = "field-hint";
-  hint.textContent = "Anyone with the code can see the current photo for two hours. Shared albums allow browsing and, with playback controls, requests and album changes. Saving settings ends guest sessions.";
+  hint.textContent = "Anyone with the code can see the current photo for two hours. Playback controls let guests search the full Immich library and display photos outside shared albums. The shared album list limits browsing and album selection. Saving settings ends guest sessions.";
   const albums = document.createElement("details");
   const chooser = document.createElement("summary");
   chooser.textContent = "Choose shared albums";

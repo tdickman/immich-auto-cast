@@ -74,7 +74,9 @@ Keep the management port on a trusted LAN. The built-in server uses plain HTTP. 
 
 Guest sessions last two hours and are limited to one room. Leaving ends that session; restarting or replacing the service configuration ends all sessions. Guests can see the current photo, plus recent photos by default (including photos shown before they joined). Review the active slideshow and its recent history before sharing. The album list limits guest browsing and album changes; it does not filter the host’s slideshow. Album changes affect the whole room and persist until changed again.
 
-Tap a photo to enlarge it, pinch or use Zoom, and swipe or use the arrow buttons to browse. Swiping the remote’s main photo changes the TV when controls are enabled. Open a shared album to request an individual photo with **Show on TV**. Hearts are shared counts for active guest sessions in that room and never change Immich favourites.
+**Guests with playback controls can display photos outside shared albums.** Under **Choose what to show**, enter any phrase (up to 200 characters) and tap **Search and show on TV**. Immich smart search uses the library accessible to the service account, even when no albums are shared. The search becomes the room’s slideshow source until changed. If smart search is unavailable or finds no eligible photos, the existing source stays selected.
+
+Tap **Play** beside an album to switch the TV to it. Tap **Browse photos** to look inside without changing playback. **Show on TV** sends a specific photo from an album or the recent list. Tap a thumbnail to enlarge it, pinch or use Zoom, and swipe or use the arrow buttons to browse. Swiping the remote’s main photo changes the TV when controls are enabled. Hearts are shared counts for active guest sessions in that room and never change Immich favourites.
 
 The remote follows the browser language (English, Spanish or French) and colour scheme. Installation depends on browser support and a secure context (HTTPS or localhost). On plain LAN HTTP, bookmark `/g` or use a home-screen shortcut. The remote requires a connection; photos are not cached for offline use.
 
@@ -92,7 +94,7 @@ The first valid configuration atomically creates `installation-id` beside the co
 - `outputs.load_timeout`: time allowed for media status to confirm a load.
 - `outputs.video_max_duration` and `outputs.video_muted`: reserved video settings. Video selection is temporarily disabled; see [`docs/video-support.md`](docs/video-support.md).
 - `outputs.show_web_qr`: enables guest access and overlays a room-specific QR code. Disabled by default.
-- `outputs.guest_controls`: allow pause, resume, next, replay and shared album requests while the slideshow owns the TV (default `true`).
+- `outputs.guest_controls`: allow pause, resume, next, replay, library-wide smart search and shared album requests while the slideshow owns the TV (default `true`).
 - `outputs.guest_history`: share recent photos (default `true`).
 - `outputs.guest_details`: share capture date, city/region and Immich description when available (default `false`).
 - `outputs.guest_albums`: comma-separated album UUIDs, empty by default.

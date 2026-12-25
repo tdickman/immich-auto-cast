@@ -297,6 +297,10 @@ class ServiceGraph:
     async def guest_info(self, asset: UUID) -> list[str]:
         return await self._immich.photo_info(asset)
 
+    async def check_guest_search(self, source: PhotoSource) -> None:
+        # Keep the existing slideshow if Immich cannot find any eligible results.
+        await self._immich.select_assets_for(set(), 50, 1, source)
+
     async def albums(self) -> tuple[Album, ...]:
         return await self._immich.list_albums()
 

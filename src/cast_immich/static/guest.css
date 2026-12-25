@@ -111,8 +111,12 @@ button:not(:disabled):hover {
   border-radius: 1.25rem;
   padding: clamp(1.1rem, 5vw, 2.5rem);
 }
-#join button {
+#join button,
+#submit-search {
   width: 100%;
+}
+#search-error {
+  color: var(--accent);
 }
 .image {
   padding: 0;
@@ -131,10 +135,129 @@ img {
 }
 #current {
   touch-action: pan-y pinch-zoom;
+  width: 32%;
+  max-width: 9rem;
+}
+.now {
+  display: flex;
+  gap: 0.9rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+.now > div {
+  flex: 1;
+  min-width: 0;
+}
+#status {
+  margin: 0;
+}
+#actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+#actions button {
+  background: transparent;
+  border: none;
+  padding: 0 0.15rem;
+  font-size: 0.94rem;
+}
+#feedback:not(:empty) {
+  position: fixed;
+  z-index: 2;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 94%;
+  margin: 0;
+  padding: 0.65rem 1rem;
+  border-radius: 1rem;
+  background: var(--ink);
+  color: var(--bg);
+  pointer-events: none;
+}
+#error:not(:empty) {
+  background: var(--accent);
+  color: var(--on);
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+}
+#remote {
+  padding-bottom: 6rem;
+}
+.album-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--panel);
+  border-radius: 1rem;
+  padding: 0.5rem 0.75rem 0.5rem 0.25rem;
+  margin-bottom: 0.6rem;
+  border: 2px solid transparent;
+}
+.album-row.selected {
+  border-color: var(--accent);
+}
+.album-row button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  padding: 0.5rem;
+}
+.album-row strong {
+  display: block;
+  font-size: 1.1rem;
+}
+.album-row span {
+  color: var(--accent);
+  font-size: 0.94rem;
+}
+.album-row .primary {
+  max-width: 47%;
+  padding-inline: 0.65rem;
+}
+.selected .primary {
+  background: none;
+  color: var(--accent);
+  opacity: 1;
+}
+#return {
+  scroll-margin-top: 1rem;
+}
+#play,
+.send {
+  width: 100%;
+}
+.send {
+  margin-top: 0.35rem;
+  padding: 0.5rem;
+  color: var(--accent);
+}
+#albums[aria-busy="true"] {
+  opacity: 0.7;
+  cursor: progress;
+}
+@media (max-width: 26rem) {
+  header {
+    padding: 0.65rem 0;
+  }
+  main {
+    padding-top: 0.5rem;
+  }
+  #room {
+    font-size: 1.7rem;
+  }
+  #actions {
+    gap: 0.2rem;
+  }
+  .controls {
+    gap: 0.4rem;
+  }
 }
 .controls,
-.grid,
-#actions {
+.grid {
   margin: 1rem 0;
 }
 .controls button {
@@ -146,7 +269,7 @@ img {
   grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
   gap: 0.7rem;
 }
-.grid button {
+.grid > div {
   max-width: 15rem;
 }
 dialog[open] {

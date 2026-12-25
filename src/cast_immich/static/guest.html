@@ -43,31 +43,54 @@
           <h1 id="room"></h1>
           <button id="leave" data-t="leave"></button>
         </div>
-        <p id="status" role="status"></p>
-        <button id="current" class="image" hidden></button>
+        <div class="now">
+          <button id="current" class="image" hidden></button>
+          <div>
+            <p id="status" role="status"></p>
+            <strong id="source" aria-live="polite"></strong>
+            <div id="actions">
+              <button id="heart"></button
+              ><button id="info" data-t="info"></button>
+            </div>
+          </div>
+        </div>
         <div class="row controls">
           <button id="previous" data-t="prev"></button
           ><button id="toggle" class="primary"></button
           ><button id="next" data-t="next"></button>
         </div>
-        <div class="row" id="actions">
-          <button id="heart"></button><button id="info" data-t="info"></button>
-        </div>
-        <section id="recent" hidden>
-          <h2 data-t="recent"></h2>
-          <div class="grid" id="history"></div>
-        </section>
+        <p id="feedback" role="status"></p>
+        <form id="search" hidden>
+          <h2><label for="query" data-t="choose"></label></h2>
+          <input
+            id="query"
+            type="search"
+            enterkeyhint="search"
+            autocomplete="off"
+            maxlength="200"
+            required
+          />
+          <button class="primary" id="submit-search" data-t="search"></button>
+          <p id="search-error" role="alert"></p>
+        </form>
         <section id="albums" hidden>
-          <h2><label for="album" data-t="albums"></label></h2>
-          <select id="album"></select>
+          <h2 id="choose" data-t="albums"></h2>
+          <div id="album"></div>
           <div id="collection" hidden>
-            <button id="play" data-t="play"></button>
+            <button id="return" data-t="albums"></button>
+            <h2 id="name" tabindex="-1"></h2>
+            <button id="play" class="primary" data-t="play"></button>
+            <p id="empty" hidden data-t="empty"></p>
             <div class="grid" id="photos"></div>
-            <div class="row">
+            <div class="row" id="pages">
               <button id="back" data-t="back"></button><span id="page"></span
               ><button id="more" data-t="more"></button>
             </div>
           </div>
+        </section>
+        <section id="recent" hidden>
+          <h2 data-t="recent"></h2>
+          <div class="grid" id="history"></div>
         </section>
       </section>
     </main>

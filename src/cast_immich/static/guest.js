@@ -47,7 +47,40 @@ const messages = {
   info: ["Photo details", "Detalles de la foto", "Détails de la photo"],
   recent: ["Recently shown", "Fotos recientes", "Photos récentes"],
   albums: ["Shared albums", "Álbumes compartidos", "Albums partagés"],
-  choose: ["Choose an album", "Elige un álbum", "Choisir un album"],
+  choose: [
+    "Choose what to show",
+    "Elige qué mostrar",
+    "Que voulez-vous afficher ?",
+  ],
+  browse: ["Browse photos ›", "Ver fotos ›", "Voir les photos ›"],
+  start: ["Play", "Reproducir", "Lire"],
+  active: ["Selected", "Seleccionado", "Sélectionné"],
+  empty: ["No photos here.", "No hay fotos.", "Aucune photo ici."],
+  preview: ["Preview", "Vista previa", "Aperçu"],
+  sending: ["Sending to TV…", "Enviando a la TV…", "Envoi à la TV…"],
+  sent: ["Sent to TV", "Enviado a la TV", "Envoyé à la TV"],
+  readonly: ["Viewing only", "Solo lectura", "Consultation uniquement"],
+  currentSearch: ["Current search", "Búsqueda actual", "Recherche actuelle"],
+  search: [
+    "Search and show on TV",
+    "Buscar y mostrar en la TV",
+    "Rechercher et afficher sur la TV",
+  ],
+  example: [
+    "Try “dogs on the beach”",
+    "Prueba «perros en la playa»",
+    "Essayez « chiens à la plage »",
+  ],
+  noResults: [
+    "No matching photos. Try another search.",
+    "No hay fotos. Prueba otra búsqueda.",
+    "Aucune photo trouvée. Essayez une autre recherche.",
+  ],
+  searchFailed: [
+    "Search unavailable. Try again later.",
+    "Búsqueda no disponible. Inténtalo más tarde.",
+    "Recherche indisponible. Réessayez plus tard.",
+  ],
   play: [
     "Play this album on TV",
     "Mostrar álbum en la TV",
@@ -68,6 +101,9 @@ document
 document.title = `Cast Immich · ${t("welcome")}`;
 let state,
   timer,
+  feedbackTimer,
+  albums,
+  browsing,
   busy = false,
   page = 1,
   slides = [],
@@ -76,6 +112,10 @@ let state,
 const photo = (id) => `/g/photo?id=${id}`;
 function reset(message = "") {
   clearTimeout(timer);
+  clearTimeout(feedbackTimer);
+  $("feedback").textContent = "";
+  albums = browsing = null;
+  $("choose").hidden = $("album").hidden = false;
   revision++;
   state = null;
   $("viewer").close();
@@ -87,6 +127,8 @@ function reset(message = "") {
     "photos",
     "album",
     "caption",
+    "name",
+    "source",
     "room",
   ])
     $(key).replaceChildren();
@@ -94,8 +136,10 @@ function reset(message = "") {
   $("welcome").hidden = false;
   $("error").textContent = message;
   $("code").value = "";
+  $("query").value = "";
+  $("search-error").textContent = "";
 }
-async function api(path, token) {
+async function api(path, token, body = {}) {
   const res = await fetch(
     "/g/" + path,
     token === undefined
@@ -107,7 +151,7 @@ async function api(path, token) {
             "X-Cast-Immich-Request": "1",
             "X-CSRF-Token": token,
           },
-          body: "{}",
+          body: JSON.stringify(body),
         },
   );
   if (res.status === 401) {
@@ -115,12 +159,16 @@ async function api(path, token) {
     reset(message);
     throw Error(message);
   }
+  if (path === "search" && res.status === 422) throw Error(t("noResults"));
+  if (path === "search" && res.status === 503) throw Error(t("searchFailed"));
   if (!res.ok) throw Error(t("busy"));
   return res.json();
 }
 function fail(e) {
   const message = e instanceof TypeError ? t("error") : e.message;
-  $($("viewer").open ? "caption" : "error").textContent = message;
+  const target = $("viewer").open ? "caption" : "error";
+  $(target).textContent = message;
+  if (target === "error") $("error").scrollIntoView({ block: "nearest" });
 }
 function image(id, label) {
   const img = new Image();
@@ -136,11 +184,75 @@ function grid(key, ids) {
     ...ids.map((id, i) => {
       const button = document.createElement("button");
       button.className = "image";
-      button.append(image(id, `${t("photo")} ${i + 1}`));
+      const label = `${t("photo")} ${i + 1}`;
+      button.append(image(id, `${t("preview")}: ${label}`));
       button.onclick = () => view(ids, i);
-      return button;
+      const show = document.createElement("button");
+      show.className = "send";
+      show.dataset.photo = id;
+      show.dataset.label = label;
+      show.textContent = t("show");
+      show.onclick = () => action("show?id=" + id);
+      const card = document.createElement("div");
+      card.append(button, show);
+      return card;
     }),
   );
+  syncChoices();
+}
+function buildAlbums(items) {
+  albums = items;
+  $("album").replaceChildren(
+    ...items.map((item) => {
+      const row = document.createElement("div");
+      row.className = "album-row";
+      const open = document.createElement("button");
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const hint = document.createElement("span");
+      hint.textContent = t("browse");
+      open.append(name, hint);
+      open.onclick = () => browse(1, item);
+      const play = document.createElement("button");
+      play.className = "primary";
+      play.dataset.album = item.id;
+      play.dataset.label = item.name;
+      play.onclick = () => action("select?album=" + item.id);
+      row.append(open, play);
+      return row;
+    }),
+  );
+  $("albums").hidden = !items.length;
+  syncChoices();
+}
+function syncChoices() {
+  const selected = albums?.find((item) => item.id === state.source);
+  const source = state.search_query
+    ? `${t("currentSearch")}: ${state.search_query}`
+    : state.current ? selected?.name || "" : "";
+  if ($("source").textContent !== source) $("source").textContent = source;
+  $("search").hidden = !state.controls;
+  $("submit-search").disabled = busy || !$("query").value.trim();
+  document.querySelectorAll("[data-album]").forEach((button) => {
+    const active = button.dataset.album === state.source;
+    const label = active ? t("active") : t("start");
+    button.textContent = active ? `✓ ${label}` : `▶ ${label}`;
+    button.setAttribute("aria-label", `${label}: ${button.dataset.label}`);
+    button.disabled = busy || active || !state.controls;
+    button.hidden = !state.controls && !active;
+    button.parentNode.classList.toggle("selected", active);
+  });
+  $("play").hidden = !state.controls || browsing?.id === state.source;
+  document.querySelectorAll("[data-photo]").forEach((button) => {
+    const current = button.dataset.photo === state.current;
+    button.hidden = !state.controls;
+    button.disabled = busy || current;
+    button.textContent = current ? t("playing") : t("show");
+    button.setAttribute(
+      "aria-label",
+      `${button.textContent}: ${button.dataset.label}`,
+    );
+  });
 }
 function render(data) {
   const previous = state;
@@ -148,9 +260,10 @@ function render(data) {
   $("welcome").hidden = true;
   $("remote").hidden = false;
   $("room").textContent = data.room;
-  const status = t(
+  let status = t(
     !data.current ? "waiting" : data.playing ? "playing" : "paused",
   );
+  if (data.current && !data.controls) status += ` · ${t("readonly")}`;
   if ($("status").textContent !== status) $("status").textContent = status;
   if (previous?.current !== data.current) {
     $("current").hidden = $("actions").hidden = !data.current;
@@ -172,6 +285,7 @@ function render(data) {
   if (previous?.history.join() !== data.history.join())
     grid("history", data.history);
   if ($("viewer").open) $("show").hidden = slides[index] === data.current;
+  syncChoices();
 }
 async function refresh() {
   clearTimeout(timer);
@@ -183,16 +297,11 @@ async function refresh() {
       reset();
       return refresh();
     }
-    const first = !$("album").options.length;
     render(data);
-    if (first) {
-      const albums = await api("albums");
+    if (!albums) {
+      const items = await api("albums");
       if (state?.csrf !== data.csrf) return;
-      $("album").replaceChildren(
-        new Option(t("choose"), ""),
-        ...albums.map((a) => new Option(a.name, a.id)),
-      );
-      $("albums").hidden = !albums.length;
+      buildAlbums(items);
     }
   } catch (e) {
     fail(e);
@@ -200,20 +309,32 @@ async function refresh() {
     if (start === revision && state) timer = setTimeout(refresh, 4000);
   }
 }
-async function action(path) {
+async function action(path, body) {
   if (!state || busy) return;
   busy = true;
+  clearTimeout(feedbackTimer);
+  const sending =
+    path === "search" || path.startsWith("select?") || path.startsWith("show?");
+  $("feedback").textContent = sending ? t("sending") : "";
   $("error").textContent = "";
   render(state);
   try {
-    await api(path, state.csrf);
+    await api(path, state.csrf, body);
     if (path === "leave") {
       reset();
       return;
     }
     $("viewer").close();
+    if (sending) {
+      $("feedback").textContent = t("sent");
+      feedbackTimer = setTimeout(() => ($("feedback").textContent = ""), 3000);
+    }
   } catch (e) {
-    fail(e);
+    $("feedback").textContent = "";
+    if (path === "search" && state)
+      $("search-error").textContent =
+        e instanceof TypeError ? t("error") : e.message;
+    else fail(e);
   } finally {
     busy = false;
     if (state) await refresh();
@@ -249,28 +370,49 @@ function view(ids, i) {
       })
       .catch(fail);
 }
-async function browse(number) {
-  const album = $("album").value;
-  $("collection").hidden = true;
-  if (!album) return;
-  $("album").disabled = true;
+async function browse(number, item = browsing) {
+  const session = state.csrf;
+  if ($("albums").ariaBusy === "true") return;
+  $("albums").ariaBusy = "true";
+  $("error").textContent = "";
   try {
-    const data = await api(`page?album=${album}&page=${number}`);
+    const data = await api(`page?album=${item.id}&page=${number}`);
+    if (state?.csrf !== session) return;
+    browsing = item;
+    $("album").hidden = $("choose").hidden = true;
+    $("name").textContent = item.name;
     page = number;
     $("page").textContent = page;
     $("more").disabled = !data.more;
     $("back").disabled = page === 1;
+    $("pages").hidden = page === 1 && !data.more;
+    $("empty").hidden = !!data.photos.length;
     grid("photos", data.photos);
     $("collection").hidden = false;
+    $("name").focus({ preventScroll: true });
+    $("return").scrollIntoView({ block: "start" });
   } catch (e) {
     fail(e);
   } finally {
-    $("album").disabled = false;
+    $("albums").ariaBusy = "false";
   }
 }
 $("join").onsubmit = (e) => {
   e.preventDefault();
   join($("code").value);
+};
+$("query").placeholder = t("example");
+$("query").oninput = () => {
+  $("submit-search").disabled = busy || !$("query").value.trim();
+  $("search-error").textContent = "";
+};
+$("search").onsubmit = (event) => {
+  event.preventDefault();
+  const query = $("query").value.trim();
+  if (!query || busy) return;
+  $("query").blur();
+  $("search-error").textContent = "";
+  action("search", { query });
 };
 $("leave").onclick = () => action("leave");
 $("previous").onclick = () => action("show?id=" + state.history[0]);
@@ -279,8 +421,13 @@ $("next").onclick = () => action("next");
 $("heart").onclick = () => action("heart?id=" + state.current);
 $("current").onclick = $("info").onclick = () =>
   view([state.current, ...state.history], 0);
-$("album").onchange = () => browse(1);
-$("play").onclick = () => action("select?album=" + $("album").value);
+$("return").onclick = () => {
+  $("collection").hidden = true;
+  $("album").hidden = $("choose").hidden = false;
+  $("album").children[albums.indexOf(browsing)].firstChild.focus();
+  browsing = null;
+};
+$("play").onclick = () => action("select?album=" + browsing.id);
 $("more").onclick = () => browse(page + 1);
 $("back").onclick = () => browse(page - 1);
 $("show").onclick = () => action("show?id=" + slides[index]);
