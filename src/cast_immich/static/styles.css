@@ -45,6 +45,23 @@ main { width: min(1240px, calc(100% - 2.5rem)); margin: 2rem auto 4rem; }
 .output-tab { flex: 0 0 auto; padding: .8rem 1.1rem; border: 0; border-bottom: 3px solid transparent; color: var(--muted); background: transparent; font-weight: 700; white-space: nowrap; }
 .output-tab:hover { color: var(--ink); background: rgba(255, 255, 255, .55); }
 .output-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--ink); }
+#room-invite:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .8rem 2rem;
+  margin-bottom: 1rem;
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+#room-invite > div { min-width: 0; }
+.invite-label { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .9rem; }
+#room-code { font: bold 1.3rem var(--mono); letter-spacing: .08em; user-select: all; }
+#guest-address { color: var(--accent-dark); }
+#copy-invite { margin: 0 0 0 auto; }
+@media (max-width: 520px) { #copy-invite { width: 100%; } }
 .no-output-state { padding: clamp(2rem, 7vw, 5rem); border-radius: 24px; background: var(--ink); color: #f7f6f2; }
 .no-output-state h1 { max-width: 800px; }
 .no-output-state p:not(.eyebrow) { margin: 1.5rem 0; color: #b8bfba; }

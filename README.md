@@ -70,7 +70,7 @@ Keep the management port on a trusted LAN. The built-in server uses plain HTTP. 
 
 1. Make the dashboard reachable on the trusted Wi-Fi as described above. Set `relay.advertised_host` to the LAN IP address of the service.
 2. In **Settings → Rooms → Guest remote**, enable **Show guest QR code** for a room. Choose permissions, select any shared albums and save. The QR appears on newly rendered photos without a caption.
-3. Scan the TV code, or use **Get guest address and room code** and share the `/g` address and code. Codes last an hour from creation and rotate after 30 minutes on the next frame or invitation. If a paused photo has an expired code, use the manual option or advance the slideshow.
+3. Scan the TV code, or select the room on the admin dashboard. The guest address and room code appear below the room tabs. **Copy guest link** includes the code so visitors can join directly. Codes last an hour from creation and rotate after 30 minutes on the next frame, dashboard refresh or invitation. If a paused photo has an expired code, use the dashboard code or advance the slideshow.
 
 Guest sessions last two hours and are limited to one room. Leaving ends that session; restarting or replacing the service configuration ends all sessions. Guests can see the current photo, plus recent photos by default (including photos shown before they joined). Review the active slideshow and its recent history before sharing. The album list limits guest browsing and album changes; it does not filter the host’s slideshow. Album changes affect the whole room and persist until changed again.
 

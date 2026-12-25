@@ -146,6 +146,18 @@ def create_management_app(
         payload = _runtime_json(supervisor.snapshot)
         if _origin_is_absent_or_same(request, allowed_hosts):
             payload["csrf_token"] = token
+            shared = {
+                room["id"]
+                for room in supervisor.config_snapshot.form_values["outputs"]
+                if room["show_web_qr"]
+            }
+            if shared and (graph := supervisor.guest_graph):
+                for output in payload["outputs"]:
+                    if output["id"] in shared:
+                        output["invite"] = {
+                            "address": graph.invites.address,
+                            "code": graph.invites.code(output["id"]),
+                        }
         return web.json_response(payload)
 
     async def config(request: web.Request) -> web.Response:

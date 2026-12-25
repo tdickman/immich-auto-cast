@@ -4,6 +4,7 @@ const languages = ["en", "es", "fr"];
 const language = Math.max(0, languages.indexOf(navigator.language.slice(0, 2)));
 document.documentElement.lang = languages[language];
 const messages = {
+  connecting: ["Connecting…", "Conectando…", "Connexion en cours…"],
   welcome: [
     "Join the slideshow",
     "Únete a la presentación",
@@ -110,7 +111,7 @@ let state,
   index = 0,
   revision = 0;
 const photo = (id) => `/g/photo?id=${id}`;
-function reset(message = "") {
+function reset(message = "", connecting = false) {
   clearTimeout(timer);
   clearTimeout(feedbackTimer);
   $("feedback").textContent = "";
@@ -133,7 +134,8 @@ function reset(message = "") {
   ])
     $(key).replaceChildren();
   $("remote").hidden = $("albums").hidden = $("collection").hidden = true;
-  $("welcome").hidden = false;
+  $("connecting").hidden = !connecting;
+  $("welcome").hidden = connecting;
   $("error").textContent = message;
   $("code").value = "";
   $("query").value = "";
@@ -257,6 +259,8 @@ function syncChoices() {
 function render(data) {
   const previous = state;
   state = data;
+  if (!$("connecting").hidden) $("error").textContent = "";
+  $("connecting").hidden = true;
   $("welcome").hidden = true;
   $("remote").hidden = false;
   $("room").textContent = data.room;
@@ -294,7 +298,7 @@ async function refresh() {
     const data = await api("status");
     if (start !== revision) return;
     if (state && state.csrf !== data.csrf) {
-      reset();
+      reset("", true);
       return refresh();
     }
     render(data);
@@ -306,7 +310,8 @@ async function refresh() {
   } catch (e) {
     fail(e);
   } finally {
-    if (start === revision && state) timer = setTimeout(refresh, 4000);
+    if (start === revision && (state || !$("connecting").hidden))
+      timer = setTimeout(refresh, 4000);
   }
 }
 async function action(path, body) {
@@ -341,11 +346,13 @@ async function action(path, body) {
   }
 }
 async function join(code) {
+  reset("", true);
   try {
-    $("error").textContent = "";
-    if (code) await api("join", code.trim().toLowerCase());
+    await api("join", code.trim().toLowerCase());
+    history.replaceState(null, "", "/g");
     await refresh();
   } catch (e) {
+    reset();
     fail(e);
   }
 }
@@ -476,11 +483,9 @@ window.addEventListener("beforeinstallprompt", (e) => {
 });
 function scan() {
   const code = new URLSearchParams(location.hash.slice(1)).get("join");
-  if (code) {
-    history.replaceState(null, "", "/g");
-    reset();
-    join(code);
-  } else if (location.pathname === "/g") refresh();
+  if (code) join(code);
+  else if (location.pathname === "/g") refresh();
+  else reset();
 }
 window.addEventListener("hashchange", scan);
 scan();

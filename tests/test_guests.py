@@ -51,6 +51,25 @@ class GuestFixture(FakeSupervisor):
         )
 
 
+async def test_dashboard_shows_only_enabled_room_codes() -> None:
+    host = GuestFixture()
+    client: TestClient[Any, Any] = TestClient(
+        TestServer(create_management_app(host, password="secret"))
+    )
+    async with client:
+        await client.get("/?password=secret")
+        status = await (await client.get("/api/status")).json()
+        invite = status["outputs"][0]["invite"]
+        assert host.invites.resolve(invite["code"]) == "living-room"
+        assert invite["address"] == host.invites.address
+        assert invite == await (await client.get("/api/outputs/living-room/invite")).json()
+        foreign = await client.get("/api/status", headers={"Origin": "https://example.org"})
+        assert "invite" not in (await foreign.json())["outputs"][0]
+        host.settings["show_web_qr"] = False
+        status = await (await client.get("/api/status")).json()
+        assert "invite" not in status["outputs"][0]
+
+
 async def test_guest_boundaries_and_expiry() -> None:
     host = GuestFixture()
     client: TestClient[Any, Any] = TestClient(

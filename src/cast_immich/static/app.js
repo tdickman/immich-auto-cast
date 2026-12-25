@@ -166,9 +166,54 @@ function renderNextPhotoCountdown() {
   countdown.setAttribute("aria-label", `Next photo in ${Math.ceil(remaining)} seconds`);
 }
 
+function renderInvite(invite) {
+  const panel = document.querySelector("#room-invite");
+  panel.hidden = !invite || state.disconnectedSince !== null;
+  const code = document.querySelector("#room-code");
+  const address = document.querySelector("#guest-address");
+  if (panel.hidden) {
+    code.textContent = address.textContent = "";
+    address.removeAttribute("href");
+    return;
+  }
+  if (code.textContent !== invite.code) code.textContent = invite.code;
+  if (address.textContent !== invite.address) {
+    address.textContent = invite.address;
+    address.href = invite.address;
+  }
+}
+
+document.querySelector("#copy-invite").addEventListener("click", async () => {
+  const invite = state.outputs.get(state.selectedOutputId)?.invite;
+  if (!invite || state.disconnectedSince !== null) return;
+  const url = `${invite.address}#join=${invite.code}`;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url);
+    } else {
+      // Plain HTTP on a local network lacks the modern Clipboard API.
+      const field = document.createElement("input");
+      field.value = url;
+      field.readOnly = true;
+      document.body.append(field);
+      try {
+        field.select();
+        if (!document.execCommand("copy")) throw new Error("Copy unavailable");
+      } finally {
+        field.remove();
+        document.querySelector("#copy-invite").focus();
+      }
+    }
+    notify("Guest link copied");
+  } catch {
+    window.prompt("Copy this guest link", url);
+  }
+});
+
 function renderSelectedWorkspace() {
   const outputId = state.selectedOutputId;
   const output = state.outputs.get(outputId);
+  renderInvite(output?.invite);
   if (!output) return;
   const coordinator = output.coordinator || {};
   const active = state.mode === "active" && state.disconnectedSince === null;

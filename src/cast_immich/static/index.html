@@ -33,6 +33,17 @@
       </section>
 
       <div id="selected-workspace" role="tabpanel" hidden>
+      <section id="room-invite" aria-label="Guest access" hidden>
+        <div>
+          <span class="invite-label">Room code</span>
+          <code id="room-code"></code>
+        </div>
+        <div>
+          <span class="invite-label">Guest address</span>
+          <a id="guest-address" target="_blank" rel="noopener noreferrer"></a>
+        </div>
+        <button type="button" class="inline-button" id="copy-invite">Copy guest link</button>
+      </section>
       <section class="playback-gallery" aria-label="Media playback">
         <div class="now-panel" aria-labelledby="current-title">
           <h1 id="current-title">Now showing</h1>

@@ -18,7 +18,9 @@
     </header>
     <main>
       <p role="alert" id="error"></p>
-      <section id="welcome">
+      <noscript>Enable JavaScript to use the remote.</noscript>
+      <p id="connecting" role="status" data-t="connecting"></p>
+      <section id="welcome" hidden>
         <h1 data-t="welcome">Join the slideshow</h1>
         <p data-t="wifi">
           Connect to your host’s Wi-Fi, then scan the TV’s QR code or ask your
@@ -36,7 +38,6 @@
               spellcheck="false" /></label
           ><button class="primary" data-t="join">Join</button>
         </form>
-        <noscript>Enable JavaScript to use the remote.</noscript>
       </section>
       <section id="remote" hidden>
         <div class="row">
