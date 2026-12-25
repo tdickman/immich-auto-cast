@@ -93,7 +93,6 @@ function sourceSelection(source) {
 
 function setSelectedOutput(outputId) {
   if (!state.outputs.has(outputId)) return;
-  document.activeElement?.blur();
   state.selectedOutputId = outputId;
   state.historySignatures.delete(outputId);
   localStorage.setItem("cast-immich-output", outputId);
@@ -105,8 +104,11 @@ function setSelectedOutput(outputId) {
 
 function renderOverview() {
   const outputs = [...state.outputs.values()];
-  outputList.replaceChildren(...outputs.map(output => {
-    const tab = document.createElement("button");
+  const tabs = [...outputList.children];
+  outputs.forEach((output,index) => {
+    const tab = tabs[index] || document.createElement("button");
+    if (!tab.parentNode) outputList.append(tab);
+    tab.id = `room-tab-${index}`;
     const selected = output.id === state.selectedOutputId;
     tab.type = "button";
     tab.className = "output-tab";
@@ -116,9 +118,10 @@ function renderOverview() {
     tab.setAttribute("aria-selected", String(selected));
     tab.setAttribute("aria-controls", "selected-workspace");
     tab.tabIndex = selected ? 0 : -1;
-    tab.textContent = output.name || output.id;
-    return tab;
-  }));
+    if (tab.textContent !== (output.name || output.id)) tab.textContent = output.name || output.id;
+    if (selected) document.querySelector("#selected-workspace").setAttribute("aria-labelledby",tab.id);
+  });
+  tabs.slice(outputs.length).forEach(tab => tab.remove());
 
   const empty = outputs.length === 0;
   document.querySelector("#no-output-state").hidden = !empty;
@@ -132,12 +135,12 @@ function renderAutocastControl() {
   const button = document.querySelector("#autocast-toggle");
   const status = document.querySelector("#autocast-status");
   button.classList.toggle("autocast-off", !output.autocast_enabled);
-  button.querySelector("span:last-child").textContent = output.autocast_enabled ? "Disable autocast" : "Enable autocast";
+  button.querySelector("span:last-child").textContent = output.autocast_enabled ? "Turn off automatic playback" : "Turn on automatic playback";
   const deadline = state.autocastDeadlines.get(outputId);
   status.hidden = !output.autocast_enabled || deadline === undefined;
   if (!status.hidden) {
     const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-    const label = remaining > 0 ? `Autocast in ${remaining}s` : "Starting autocast…";
+    const label = remaining > 0 ? `Automatic playback in ${remaining}s` : "Starting slideshow…";
     if (status.querySelector("span:last-child").textContent !== label) {
       status.querySelector("span:last-child").textContent = label;
     }
@@ -154,6 +157,9 @@ function renderNextPhotoCountdown() {
     && rotationEnabled(output)
     && remaining > 0
     && remaining <= 5;
+  const seconds = document.querySelector("#seconds");
+  seconds.hidden = !visible;
+  if (visible) seconds.textContent = `Next photo in ${Math.ceil(remaining)} seconds`;
   countdown.hidden = !visible;
   if (!visible) return;
   countdown.querySelector("span").style.transform = `scaleX(${Math.min(1, remaining / 5)})`;
@@ -176,13 +182,13 @@ function renderSelectedWorkspace() {
   document.querySelector("#ownership-note").textContent = state.disconnectedSince !== null
     ? "Dashboard connection lost. Displayed information is stale; reconnecting automatically."
     : state.error || coordinator.error || healthMessage || (
-    owned ? `Ready to control ${output.name || output.id}.` : "Waiting until this receiver is available."
+    owned ? `Ready to control ${output.name || output.id}.` : "Waiting until this TV is available."
   );
   const rotation = document.querySelector("#rotation-toggle");
   const canUseRotation = output.autocast_enabled;
   rotation.dataset.command = canUseRotation && rotationIsEnabled ? "pause" : "enable";
   rotation.querySelector(".button-mark").textContent = canUseRotation && rotationIsEnabled ? "Ⅱ" : "▶";
-  rotation.querySelector("span:last-child").textContent = canUseRotation && rotationIsEnabled ? "Pause rotation" : "Enable rotation";
+  rotation.querySelector("span:last-child").textContent = canUseRotation && rotationIsEnabled ? "Pause slideshow" : "Resume slideshow";
   rotation.disabled = !canUseRotation || state.commandInFlight.has(`${outputId}:${rotation.dataset.command}`) || !actionAvailable(output, rotation.dataset.command);
   document.querySelector("#next-button").disabled = state.commandInFlight.has(`${outputId}:next`) || !actionAvailable(output, "next");
   const autocastCommand = output.autocast_enabled ? "autocast_disable" : "autocast_enable";
@@ -387,16 +393,16 @@ function photoCard(outputId, kind, record, index, canSeek) {
   card.style.animationDelay = `${index * 45}ms`;
   const visual = document.createElement("div");
   visual.className = "photo-visual";
-  visual.append(photoLink(outputId, record, kind === "upcoming" ? `Upcoming photo ${index + 1}` : "Previously shown photo"));
+  visual.append(photoLink(outputId, record, kind === "upcoming" ? `Upcoming photo ${index + 1}` : "Recently shown photo"));
 
   const button = document.createElement("button");
   button.type = "button";
   button.className = "photo-action photo-jump";
   button.textContent = isPending ? "…" : "▶";
-  button.setAttribute("aria-label", isPending ? "Playing from this photo" : "Play from here");
-  button.title = isPending ? "Playing from this photo" : "Play from here";
+  button.setAttribute("aria-label", isPending ? "Playing from this photo" : "Show this photo");
+  button.title = isPending ? "Playing from this photo" : "Show this photo";
   button.disabled = !canSeek || pending !== undefined;
-  if (!canSeek) button.title = "Playback controls are unavailable for this receiver";
+  if (!canSeek) button.title = "Playback controls are unavailable for this TV";
   button.addEventListener("click", () => performSeek(outputId, kind, id));
   visual.append(button);
 
@@ -420,9 +426,9 @@ function renderHistory(outputId) {
   if (!payload) {
     document.querySelector("#history-count").textContent = "0";
     document.querySelector("#upcoming-count").textContent = "0";
-    renderGallery("#current-list", [], "Loading this output…", () => {});
-    renderGallery("#history-list", [], "Loading this output…", () => {});
-    renderGallery("#upcoming-list", [], "Loading this output…", () => {});
+    renderGallery("#current-list", [], "Loading this room…", () => {});
+    renderGallery("#history-list", [], "Loading this room…", () => {});
+    renderGallery("#upcoming-list", [], "Loading this room…", () => {});
     return;
   }
   const records = payload.records || [];
@@ -453,7 +459,7 @@ function renderHistory(outputId) {
   renderGallery("#history-list", records, "No confirmed photos yet.", (record, index) => {
     return photoCard(outputId, "history", record, index, canSeek);
   });
-  renderGallery("#upcoming-list", upcoming, "The next photos will appear when rotation begins.", (record, index) => {
+  renderGallery("#upcoming-list", upcoming, "The next photos will appear when the slideshow starts.", (record, index) => {
     return photoCard(outputId, "upcoming", record, index, canSeek);
   });
 }
@@ -553,7 +559,7 @@ async function refresh() {
 }
 
 function setReceiverOptions(select, selectedUuid) {
-  select.replaceChildren(new Option("Choose a receiver", ""));
+  select.replaceChildren(new Option("Choose a Chromecast device", ""));
   state.devices.forEach(device => select.add(new Option(`${device.friendly_name} · ${device.uuid}`, device.uuid)));
   if (selectedUuid && ![...select.options].some(option => option.value === selectedUuid)) {
     select.add(new Option(`Configured · ${selectedUuid}`, selectedUuid));
@@ -581,7 +587,7 @@ function outputField(labelText, field, value, options = {}) {
       ["Top left", "top-left"], ["Top right", "top-right"],
     ]) control.add(new Option(label, position));
     control.value = value || "bottom-left";
-  } else if (["video_muted", "show_web_qr", "web_qr_lossless", "show_device_time"].includes(field)) {
+  } else if (["video_muted", "guest_controls", "guest_history", "guest_details", "show_web_qr", "web_qr_lossless", "show_device_time"].includes(field)) {
     control = document.createElement("input");
     control.type = "checkbox";
     control.checked = value ?? field === "video_muted";
@@ -607,7 +613,7 @@ function makeOutputSettingsRow(output) {
   const heading = document.createElement("div");
   heading.className = "output-row-heading";
   const title = document.createElement("strong");
-  title.textContent = output.name || output.id || "New output";
+  title.textContent = output.name || output.id || "New room";
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "text-button remove-output";
@@ -618,12 +624,12 @@ function makeOutputSettingsRow(output) {
   basics.className = "output-fields";
   basics.append(
     outputField("Stable ID", "id", output.id), outputField("Display name", "name", output.name),
-    outputField("Receiver", "uuid", output.uuid), outputField("Seconds per photo", "interval", output.interval),
+    outputField("Chromecast device", "uuid", output.uuid), outputField("Seconds per photo", "interval", output.interval),
   );
   const advanced = document.createElement("details");
   advanced.className = "output-row-advanced";
   const summary = document.createElement("summary");
-  summary.textContent = "Output advanced settings";
+  summary.textContent = "Advanced room settings";
   const fields = document.createElement("div");
   fields.className = "output-fields advanced-output-fields";
   fields.append(
@@ -633,11 +639,10 @@ function makeOutputSettingsRow(output) {
     outputField("Failure cooldown", "cooldown", output.cooldown),
     outputField("Repeat exclusion", "recent_history", output.recent_history, { min: "1", step: "1" }),
     outputField("Candidate batch", "candidate_batch", output.candidate_batch, { min: "1", step: "1" }),
-    outputField("Autocast idle delay", "autocast_delay", output.autocast_delay),
+    outputField("Automatic playback delay (seconds)", "autocast_delay", output.autocast_delay),
     outputField("Maximum video seconds", "video_max_duration", output.video_max_duration),
     outputField("Mute videos", "video_muted", output.video_muted),
     outputField("Show device time", "show_device_time", output.show_device_time),
-    outputField("Show web interface QR code", "show_web_qr", output.show_web_qr),
     outputField("QR code size (1-6)", "web_qr_size", output.web_qr_size, { min: "1", max: "6", step: "0.25" }),
     outputField("QR corner", "web_qr_position", output.web_qr_position),
     outputField("Horizontal inset", "web_qr_inset_x", output.web_qr_inset_x, { min: "0", max: "640", step: "1" }),
@@ -651,7 +656,69 @@ function makeOutputSettingsRow(output) {
   qrHint.textContent = "A quiet zone of 4 is recommended for scanning; 0 removes it. Lossless PNG sharpens the QR but uses more bandwidth.";
   fields.append(qrHint);
   advanced.append(summary, fields);
-  row.append(heading, basics, advanced);
+  const sharing = document.createElement("fieldset");
+  sharing.className = "sharing";
+  const legend = document.createElement("legend");
+  legend.textContent = "Guest remote";
+  const permissions = document.createElement("div");
+  permissions.className = "output-fields";
+  permissions.append(
+    outputField("Show guest QR code", "show_web_qr", output.show_web_qr),
+    outputField("Allow playback controls", "guest_controls", output.guest_controls ?? true),
+    outputField("Share recent photos", "guest_history", output.guest_history ?? true),
+    outputField("Share dates, places and captions", "guest_details", output.guest_details),
+  );
+  const hint = document.createElement("p");
+  hint.className = "field-hint";
+  hint.textContent = "Anyone with the code can see the current photo for two hours. Shared albums allow browsing and, with playback controls, requests and album changes. Saving settings ends guest sessions.";
+  const albums = document.createElement("details");
+  const chooser = document.createElement("summary");
+  chooser.textContent = "Choose shared albums";
+  const approved = document.createElement("input");
+  approved.type = "hidden";
+  approved.dataset.outputField = "guest_albums";
+  approved.value = output.guest_albums || "";
+  const choices = document.createElement("div");
+  albums.append(chooser,approved,choices);
+  albums.ontoggle = async () => {
+    if (!albums.open) return;
+    choices.textContent = "Loading albums…";
+    try {
+      const all = await request("/api/albums");
+      const ids = new Set(approved.value.split(",").filter(Boolean));
+      const names = new Map(all.map(a=>[a.id,a.name]));
+      ids.forEach(id=>{ if (!names.has(id)) names.set(id,`Unavailable album: ${id}`); });
+      choices.textContent = names.size ? "" : "No albums found.";
+      names.forEach((name,id) => {
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = ids.has(id);
+        box.onchange = () => {
+          if (box.checked) ids.add(id); else ids.delete(id);
+          approved.value = [...ids].join(",");
+          state.dirty = true;
+        };
+        label.append(box,name);
+        choices.append(label);
+      });
+    } catch { choices.textContent = "Albums unavailable. Check Immich and reopen to retry."; }
+  };
+  const invite = document.createElement("button");
+  invite.type = "button";
+  invite.className = "inline-button";
+  invite.hidden = !output.show_web_qr;
+  invite.textContent = "Get guest address and room code";
+  const link = document.createElement("p");
+  link.setAttribute("role","status");
+  invite.onclick = async () => {
+    try {
+      const data = await request(outputPath(output.id,"/invite"));
+      link.textContent = `${data.address} · ${data.code} · Valid for at least 30 minutes`;
+    } catch { link.textContent = "Save the room with guest QR enabled first."; }
+  };
+  sharing.append(legend,hint,permissions,albums,invite,link);
+  row.append(heading, basics, sharing, advanced);
   return row;
 }
 
@@ -688,7 +755,7 @@ function outputFromTemplate(template, { id, name, uuid }) {
     video_max_duration: template.video_max_duration ?? 30,
     video_muted: template.video_muted ?? true,
     show_device_time: template.show_device_time ?? false,
-    show_web_qr: template.show_web_qr ?? false,
+    show_web_qr: false,
     web_qr_size: template.web_qr_size ?? 2,
     web_qr_position: template.web_qr_position ?? "bottom-left",
     web_qr_inset_x: template.web_qr_inset_x ?? 36,
@@ -714,12 +781,12 @@ function addDiscoveredOutputs(devices) {
   let added = 0;
   for (const device of devices) {
     if (!device.uuid || configuredUuids.has(device.uuid)) continue;
-    const name = device.friendly_name || `Output ${outputSettingsList.children.length + 1}`;
+    const name = device.friendly_name || `Room ${outputSettingsList.children.length + 1}`;
     const blankRow = blankRows.shift();
     if (blankRow) {
       blankRow.querySelector('[data-output-field="uuid"]').value = device.uuid;
       const nameInput = blankRow.querySelector('[data-output-field="name"]');
-      if (!nameInput.value || nameInput.value === "Chromecast" || /^Output \d+$/.test(nameInput.value)) {
+      if (!nameInput.value || nameInput.value === "Chromecast" || /^Room \d+$/.test(nameInput.value)) {
         nameInput.value = name;
         blankRow.querySelector(".output-row-heading strong").textContent = name;
       }
@@ -841,7 +908,7 @@ outputSettingsList.addEventListener("click", event => {
 outputSettingsList.addEventListener("input", event => {
   if (event.target.dataset.outputField === "name" || event.target.dataset.outputField === "id") {
     const row = event.target.closest(".output-settings-row");
-    row.querySelector(".output-row-heading strong").textContent = row.querySelector('[data-output-field="name"]').value || row.querySelector('[data-output-field="id"]').value || "New output";
+    row.querySelector(".output-row-heading strong").textContent = row.querySelector('[data-output-field="name"]').value || row.querySelector('[data-output-field="id"]').value || "New room";
   }
 });
 
@@ -872,7 +939,7 @@ document.querySelector("[data-settings-action='add']").addEventListener("click",
   while (existing.has(`output-${number}`)) number += 1;
   const output = outputFromTemplate(template, {
     id: `output-${number}`,
-    name: `Output ${number}`,
+    name: `Room ${number}`,
     uuid: "",
   });
   outputSettingsList.append(makeOutputSettingsRow(output));
@@ -888,12 +955,13 @@ document.querySelector("#reset-button").addEventListener("click", () => {
 document.querySelector("#open-settings-button").addEventListener("click", () => {
   const settings = document.querySelector(".settings-section");
   settings.open = true;
+  settings.querySelector("summary").focus();
   settings.scrollIntoView({ behavior: "auto", block: "start" });
 });
 document.querySelector("#rotation-toggle").addEventListener("click", event => performControl(state.selectedOutputId, event.currentTarget.dataset.command));
 document.querySelector("#autocast-toggle").addEventListener("click", event => performControl(state.selectedOutputId, event.currentTarget.dataset.command));
 document.querySelector("#next-button").addEventListener("click", () => performControl(state.selectedOutputId, "next"));
-document.querySelector("#stop-button").addEventListener("click", () => performControl(state.selectedOutputId, "stop"));
+document.querySelector("#stop-button").addEventListener("click", () => { if (window.confirm("End playback on this TV, including other apps, and turn off automatic playback?")) performControl(state.selectedOutputId, "stop"); });
 document.querySelector("#source-kind").addEventListener("change", event => {
   const outputId = state.selectedOutputId;
   const kind = event.currentTarget.value;
@@ -949,10 +1017,10 @@ document.querySelector("#discover-button").addEventListener("click", async event
     outputSettingsList.querySelectorAll('[data-output-field="uuid"]').forEach(select => setReceiverOptions(select, select.value));
     const added = event.isTrusted ? addDiscoveredOutputs(state.devices) : 0;
     if (added) {
-      notify(`Found ${state.devices.length} receivers; added ${added} output${added === 1 ? "" : "s"}. Save changes to activate.`);
+      notify(`Found ${state.devices.length} Chromecast devices; added ${added} room${added === 1 ? "" : "s"}. Save changes to activate.`);
     } else if (state.devices.length) {
-      notify(`Found ${state.devices.length} receiver${state.devices.length === 1 ? "" : "s"}${event.isTrusted ? "; all are already configured" : ""}`);
-    } else notify("No receivers found");
+      notify(`Found ${state.devices.length} Chromecast device${state.devices.length === 1 ? "" : "s"}${event.isTrusted ? "; all are already configured" : ""}`);
+    } else notify("No Chromecast devices found");
   } catch (error) { notify(error.message, true); }
   finally { button.disabled = false; button.textContent = "Scan the network"; }
 });

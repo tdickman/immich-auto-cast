@@ -269,11 +269,11 @@ async def test_dashboard_assets_expose_complete_operator_interface(
     assert "Previous /" not in javascript
     assert "Up next /" not in javascript
     assert 'class="now-panel"' in html
-    assert "Previously shown" in html
+    assert "Recently shown" in html
     assert "On screen" not in html
     assert "Coming up" not in html
     assert "Recently on screen" not in html
-    assert html.count("use its corner control to play from there") == 2
+    assert html.count("press ▶ to show it on the TV") == 2
     assert 'id="current-count"' not in html
     assert "function immichPhotoUrl(assetId)" in javascript
     assert 'link.target = "_blank"' in javascript
@@ -286,7 +286,7 @@ async def test_dashboard_assets_expose_complete_operator_interface(
     assert "records.forEach(record => { preloadThumbnail" in javascript
     accessible_play_label = (
         'button.setAttribute("aria-label", isPending ? "Playing from this photo" '
-        ': "Play from here")'
+        ': "Show this photo")'
     )
     assert accessible_play_label in javascript
     assert 'actionAvailable(output, "next")' in javascript
@@ -303,7 +303,7 @@ async def test_dashboard_assets_expose_complete_operator_interface(
     assert 'outputField("Maximum video seconds", "video_max_duration"' in javascript
     assert 'outputField("Mute videos", "video_muted"' in javascript
     assert 'outputField("Show device time", "show_device_time"' in javascript
-    assert 'outputField("Show web interface QR code", "show_web_qr"' in javascript
+    assert 'outputField("Show guest QR code", "show_web_qr"' in javascript
     assert 'outputField("QR code size (1-6)", "web_qr_size"' in javascript
     assert 'max: "6", step: "0.25"' in javascript
     assert 'outputField("QR corner", "web_qr_position"' in javascript
@@ -320,16 +320,19 @@ async def test_dashboard_assets_expose_complete_operator_interface(
     assert 'control.checked = value ?? field === "video_muted"' in javascript
     assert 'id="reconnect-button"' not in html
     assert "Stop cast" in html
-    assert "Disable autocast" in html
+    assert "Turn off automatic playback" in html
     assert "function createRequestId()" in javascript
     assert "crypto.randomUUID()" not in javascript
     assert "X-CSRF-Token" in javascript
     assert "output?.available_actions?.[command] === true" in javascript
     assert 'actionAvailable(output, "stop")' in javascript
-    assert 'output.autocast_enabled ? "Disable autocast" : "Enable autocast"' in javascript
+    assert (
+        'output.autocast_enabled ? "Turn off automatic playback" : "Turn on automatic playback"'
+        in javascript
+    )
     assert "output.autocast_remaining_seconds" in javascript
     assert "output.next_photo_remaining_seconds" in javascript
-    assert "Autocast in ${remaining}s" in javascript
+    assert "Automatic playback in ${remaining}s" in javascript
     assert "if (state.disconnectedSince !== null) renderServiceSignal()" in javascript
     assert "Dashboard connection lost" in javascript
     assert "refreshCatalogs" in javascript

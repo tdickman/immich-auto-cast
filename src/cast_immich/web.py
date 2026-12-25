@@ -18,6 +18,7 @@ from aiohttp import web
 from .cast import DiscoveryError
 from .config import default_form_values
 from .coordinator import Command, CommandResult, CoordinatorSnapshot
+from .guests import Guests
 from .history import DisplayRecord, HistoryError
 from .immich import AssetUnavailable, EventCollection, ImmichError, PhotoSource, SourceKind
 from .relay import ALLOWED_IMAGE_TYPES
@@ -61,13 +62,20 @@ def create_management_app(
                 {"outcome": "invalid_host", "error": "management host is not allowed"},
                 status=421,
             )
-        elif not password_valid and not secrets.compare_digest(
-            request.cookies.get(AUTH_COOKIE, ""), auth_token
+        elif (
+            request.match_info.route.name not in {"guest", "guest_files"}
+            and not password_valid
+            and not secrets.compare_digest(request.cookies.get(AUTH_COOKIE, ""), auth_token)
         ):
-            response = web.json_response(
-                {"outcome": "authentication_required", "error": "valid password required"},
-                status=401,
+            response = (
+                _static_response("guest.html", "text/html")
+                if request.path == "/"
+                else web.json_response(
+                    {"outcome": "authentication_required", "error": "valid password required"},
+                    status=401,
+                )
             )
+            response.set_status(401)
         else:
             try:
                 response = await handler(request)
@@ -100,6 +108,30 @@ def create_management_app(
 
     async def index(_request: web.Request) -> web.Response:
         return _static_response("index.html", "text/html")
+
+    async def guest_files(request: web.Request) -> web.Response:
+        name, mime = {
+            "/g": ("guest.html", "text/html"),
+            "/g.js": ("guest.js", "text/javascript"),
+            "/g.css": ("guest.css", "text/css"),
+            "/g.webmanifest": ("guest.webmanifest", "application/manifest+json"),
+            "/g192.png": ("guest192.png", "image/png"),
+            "/g.png": ("guest.png", "image/png"),
+            "/g-sw.js": ("guest-sw.js", "text/javascript"),
+        }[request.path]
+        return _static_response(name, mime)
+
+    async def invitation(request: web.Request) -> web.Response:
+        graph = supervisor.guest_graph
+        room = request.match_info["output_id"]
+        if not graph or not any(
+            o["id"] == room and o["show_web_qr"]
+            for o in supervisor.config_snapshot.form_values["outputs"]
+        ):
+            raise web.HTTPNotFound
+        return web.json_response(
+            {"address": graph.invites.address, "code": graph.invites.code(room)}
+        )
 
     async def script(_request: web.Request) -> web.Response:
         return _static_response("app.js", "text/javascript")
@@ -417,6 +449,8 @@ def create_management_app(
             return body
         request_id = body.get("request_id")
         target_kind = body.get("target_kind")
+        if target_kind == "approved":
+            raise web.HTTPForbidden
         target_id = body.get("target_id")
         if (
             not isinstance(request_id, str)
@@ -477,6 +511,14 @@ def create_management_app(
             return _error(502, "thumbnail_invalid", "thumbnail is unavailable")
         return web.Response(body=preview.body, content_type=preview.content_type)
 
+    visitors = Guests(supervisor, lambda req, csrf: _mutation_failure(req, csrf, allowed_hosts))
+    app.router.add_route("*", "/g/{action}", visitors.handle, name="guest")
+    app.router.add_get(
+        r"/{file:g(?:\.js|\.css|\.webmanifest|\.png|192\.png|-sw\.js)?}",
+        guest_files,
+        name="guest_files",
+    )
+    app.router.add_get("/api/outputs/{output_id}/invite", invitation)
     app.router.add_get("/", index)
     app.router.add_get("/app.js", script)
     app.router.add_get("/styles.css", stylesheet)

@@ -189,6 +189,7 @@ async def test_qr_placement_is_forwarded_to_media_relay() -> None:
     await coordinator._mint(Asset(ASSET_ID))
 
     assert observed == {
+        "room": "default",
         "show_device_time": True,
         "show_web_qr": True,
         "web_qr_size": 3,

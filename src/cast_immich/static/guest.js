@@ -1,0 +1,339 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const languages = ["en", "es", "fr"];
+const language = Math.max(0, languages.indexOf(navigator.language.slice(0, 2)));
+document.documentElement.lang = languages[language];
+const messages = {
+  welcome: [
+    "Join the slideshow",
+    "Únete a la presentación",
+    "Rejoindre le diaporama",
+  ],
+  wifi: [
+    "Connect to your host’s Wi-Fi. Scan the TV’s QR code or ask your host for a room code.",
+    "Conéctate al wifi de tu anfitrión. Escanea el código QR del televisor o pide el código de la sala.",
+    "Connectez-vous au Wi-Fi de votre hôte. Scannez le QR code de la TV ou demandez le code de la pièce.",
+  ],
+  code: ["Room code", "Código de sala", "Code de la pièce"],
+  join: ["Join", "Entrar", "Rejoindre"],
+  leave: ["Leave", "Salir", "Quitter"],
+  expired: [
+    "This code or session expired. Scan again or ask for a new code.",
+    "El código o la sesión ha caducado. Vuelve a escanear o pide otro código.",
+    "Code ou session expiré. Scannez à nouveau ou demandez un autre code.",
+  ],
+  error: [
+    "Check your Wi-Fi and try again.",
+    "Revisa tu wifi e inténtalo de nuevo.",
+    "Vérifiez votre Wi-Fi et réessayez.",
+  ],
+  busy: [
+    "The TV or photo is unavailable. Try again shortly.",
+    "El televisor o la foto no está disponible. Inténtalo más tarde.",
+    "TV ou photo indisponible. Réessayez dans un instant.",
+  ],
+  playing: ["Now showing", "En pantalla", "À l’écran"],
+  paused: ["Slideshow paused", "Presentación en pausa", "Diaporama en pause"],
+  waiting: [
+    "Waiting for the slideshow",
+    "Esperando la presentación",
+    "En attente du diaporama",
+  ],
+  prev: ["Previous", "Anterior", "Précédente"],
+  next: ["Next", "Siguiente", "Suivante"],
+  pause: ["Pause", "Pausar", "Pause"],
+  resume: ["Resume", "Reanudar", "Reprendre"],
+  heart: ["Like", "Me gusta", "J’aime"],
+  info: ["Photo details", "Detalles de la foto", "Détails de la photo"],
+  recent: ["Recently shown", "Fotos recientes", "Photos récentes"],
+  albums: ["Shared albums", "Álbumes compartidos", "Albums partagés"],
+  choose: ["Choose an album", "Elige un álbum", "Choisir un album"],
+  play: [
+    "Play this album on TV",
+    "Mostrar álbum en la TV",
+    "Afficher cet album sur la TV",
+  ],
+  back: ["Previous page", "Página anterior", "Page précédente"],
+  more: ["Next page", "Página siguiente", "Page suivante"],
+  close: ["Close", "Cerrar", "Fermer"],
+  zoom: ["Zoom", "Ampliar", "Zoom"],
+  show: ["Show on TV", "Mostrar en la TV", "Afficher sur la TV"],
+  photo: ["Photo", "Foto", "Photo"],
+  install: ["Install remote", "Instalar mando", "Installer la télécommande"],
+};
+const t = (key) => messages[key][language];
+document
+  .querySelectorAll("[data-t]")
+  .forEach((el) => (el.textContent = t(el.dataset.t)));
+document.title = `Cast Immich · ${t("welcome")}`;
+let state,
+  timer,
+  busy = false,
+  page = 1,
+  slides = [],
+  index = 0,
+  revision = 0;
+const photo = (id) => `/g/photo?id=${id}`;
+function reset(message = "") {
+  clearTimeout(timer);
+  revision++;
+  state = null;
+  $("viewer").close();
+  $("large").removeAttribute("src");
+  slides = [];
+  for (const key of [
+    "current",
+    "history",
+    "photos",
+    "album",
+    "caption",
+    "room",
+  ])
+    $(key).replaceChildren();
+  $("remote").hidden = $("albums").hidden = $("collection").hidden = true;
+  $("welcome").hidden = false;
+  $("error").textContent = message;
+  $("code").value = "";
+}
+async function api(path, token) {
+  const res = await fetch(
+    "/g/" + path,
+    token === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Cast-Immich-Request": "1",
+            "X-CSRF-Token": token,
+          },
+          body: "{}",
+        },
+  );
+  if (res.status === 401) {
+    const message = path === "status" && !state ? "" : t("expired");
+    reset(message);
+    throw Error(message);
+  }
+  if (!res.ok) throw Error(t("busy"));
+  return res.json();
+}
+function fail(e) {
+  const message = e instanceof TypeError ? t("error") : e.message;
+  $($("viewer").open ? "caption" : "error").textContent = message;
+}
+function image(id, label) {
+  const img = new Image();
+  img.alt = label;
+  img.src = photo(id);
+  img.onerror = () => {
+    img.alt = t("busy");
+  };
+  return img;
+}
+function grid(key, ids) {
+  $(key).replaceChildren(
+    ...ids.map((id, i) => {
+      const button = document.createElement("button");
+      button.className = "image";
+      button.append(image(id, `${t("photo")} ${i + 1}`));
+      button.onclick = () => view(ids, i);
+      return button;
+    }),
+  );
+}
+function render(data) {
+  const previous = state;
+  state = data;
+  $("welcome").hidden = true;
+  $("remote").hidden = false;
+  $("room").textContent = data.room;
+  const status = t(
+    !data.current ? "waiting" : data.playing ? "playing" : "paused",
+  );
+  if ($("status").textContent !== status) $("status").textContent = status;
+  if (previous?.current !== data.current) {
+    $("current").hidden = $("actions").hidden = !data.current;
+    $("current").replaceChildren();
+    if (data.current) $("current").append(image(data.current, t("playing")));
+  }
+  $("heart").textContent =
+    `${data.hearts.includes(data.current) ? "♥" : "♡"} ${t("heart")} · ${data.count}`;
+  $("heart").setAttribute(
+    "aria-pressed",
+    String(data.hearts.includes(data.current)),
+  );
+  $("info").hidden = !data.details;
+  $("toggle").textContent = t(data.playing ? "pause" : "resume");
+  for (const id of ["toggle", "previous", "next", "show", "play"])
+    $(id).disabled = !data.controls || busy;
+  $("previous").disabled ||= !data.history.length;
+  $("recent").hidden = !data.history.length;
+  if (previous?.history.join() !== data.history.join())
+    grid("history", data.history);
+  if ($("viewer").open) $("show").hidden = slides[index] === data.current;
+}
+async function refresh() {
+  clearTimeout(timer);
+  const start = ++revision;
+  try {
+    const data = await api("status");
+    if (start !== revision) return;
+    if (state && state.csrf !== data.csrf) {
+      reset();
+      return refresh();
+    }
+    const first = !$("album").options.length;
+    render(data);
+    if (first) {
+      const albums = await api("albums");
+      if (state?.csrf !== data.csrf) return;
+      $("album").replaceChildren(
+        new Option(t("choose"), ""),
+        ...albums.map((a) => new Option(a.name, a.id)),
+      );
+      $("albums").hidden = !albums.length;
+    }
+  } catch (e) {
+    fail(e);
+  } finally {
+    if (start === revision && state) timer = setTimeout(refresh, 4000);
+  }
+}
+async function action(path) {
+  if (!state || busy) return;
+  busy = true;
+  $("error").textContent = "";
+  render(state);
+  try {
+    await api(path, state.csrf);
+    if (path === "leave") {
+      reset();
+      return;
+    }
+    $("viewer").close();
+  } catch (e) {
+    fail(e);
+  } finally {
+    busy = false;
+    if (state) await refresh();
+  }
+}
+async function join(code) {
+  try {
+    $("error").textContent = "";
+    if (code) await api("join", code.trim().toLowerCase());
+    await refresh();
+  } catch (e) {
+    fail(e);
+  }
+}
+function view(ids, i) {
+  if (!ids.length) return;
+  slides = ids;
+  index = (i + ids.length) % ids.length;
+  const id = ids[index];
+  $("stage").classList.remove("zoomed");
+  $("zoom").setAttribute("aria-pressed", "false");
+  $("large").src = photo(id);
+  $("caption").textContent = $("large").alt =
+    `${t("photo")} ${index + 1} / ${ids.length}`;
+  $("show").hidden = id === state.current;
+  $("left").disabled = $("right").disabled = ids.length < 2;
+  if (!$("viewer").open) $("viewer").showModal();
+  if (state.details)
+    api("info?id=" + id)
+      .then((info) => {
+        if (slides[index] === id && info.length)
+          $("caption").textContent = $("large").alt = info.join(" · ");
+      })
+      .catch(fail);
+}
+async function browse(number) {
+  const album = $("album").value;
+  $("collection").hidden = true;
+  if (!album) return;
+  $("album").disabled = true;
+  try {
+    const data = await api(`page?album=${album}&page=${number}`);
+    page = number;
+    $("page").textContent = page;
+    $("more").disabled = !data.more;
+    $("back").disabled = page === 1;
+    grid("photos", data.photos);
+    $("collection").hidden = false;
+  } catch (e) {
+    fail(e);
+  } finally {
+    $("album").disabled = false;
+  }
+}
+$("join").onsubmit = (e) => {
+  e.preventDefault();
+  join($("code").value);
+};
+$("leave").onclick = () => action("leave");
+$("previous").onclick = () => action("show?id=" + state.history[0]);
+$("toggle").onclick = () => action(state.playing ? "pause" : "enable");
+$("next").onclick = () => action("next");
+$("heart").onclick = () => action("heart?id=" + state.current);
+$("current").onclick = $("info").onclick = () =>
+  view([state.current, ...state.history], 0);
+$("album").onchange = () => browse(1);
+$("play").onclick = () => action("select?album=" + $("album").value);
+$("more").onclick = () => browse(page + 1);
+$("back").onclick = () => browse(page - 1);
+$("show").onclick = () => action("show?id=" + slides[index]);
+$("close").onclick = () => $("viewer").close();
+$("zoom").onclick = () =>
+  $("zoom").setAttribute(
+    "aria-pressed",
+    String($("stage").classList.toggle("zoomed")),
+  );
+$("left").onclick = () => view(slides, index - 1);
+$("right").onclick = () => view(slides, index + 1);
+$("viewer").onkeydown = (e) => {
+  if (e.key === "ArrowLeft") $("left").click();
+  if (e.key === "ArrowRight") $("right").click();
+};
+function swipe(el, left, right) {
+  let start;
+  el.ontouchstart = (e) => {
+    start = e.touches.length === 1 && e.touches[0];
+  };
+  el.ontouchend = (e) => {
+    if (
+      !start ||
+      el.classList.contains("zoomed") ||
+      window.visualViewport?.scale > 1
+    )
+      return;
+    const dx = e.changedTouches[0].clientX - start.clientX,
+      dy = e.changedTouches[0].clientY - start.clientY;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy))
+      $(dx < 0 ? left : right).click();
+    start = null;
+  };
+}
+swipe($("stage"), "right", "left");
+swipe($("current"), "next", "previous");
+if ("serviceWorker" in navigator && location.pathname === "/g")
+  navigator.serviceWorker.register("/g-sw.js", { scope: "/g" }).catch(() => {});
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  $("install").hidden = false;
+  $("install").onclick = () => {
+    e.prompt();
+    $("install").hidden = true;
+  };
+});
+function scan() {
+  const code = new URLSearchParams(location.hash.slice(1)).get("join");
+  if (code) {
+    history.replaceState(null, "", "/g");
+    reset();
+    join(code);
+  } else if (location.pathname === "/g") refresh();
+}
+window.addEventListener("hashchange", scan);
+scan();

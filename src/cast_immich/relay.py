@@ -71,6 +71,7 @@ class QrPlacement:
     opacity: int
     lossless: bool
     quiet_zone: int
+    url: str | None = None
 
 
 DEFAULT_QR_PLACEMENT = QrPlacement(2, "bottom-left", 36, 36, 75, False, 4)
@@ -84,7 +85,7 @@ class ImageRelay:
         *,
         clock: Callable[[], float] = time.monotonic,
         max_tokens: int = 32,
-        dashboard_url: str | None = None,
+        dashboard_url: str | Callable[[str], str] | None = None,
     ) -> None:
         self._settings = settings
         self._source = source
@@ -98,7 +99,7 @@ class ImageRelay:
             tuple[UUID, QrPlacement | None, str | None], asyncio.Task[Preview]
         ] = {}
         self._dashboard_url = dashboard_url
-        self._web_qrs: dict[tuple[float, int], Image.Image] = {}
+        self._web_qrs: dict[tuple[float, int, str], Image.Image] = {}
         self._semaphore = asyncio.Semaphore(settings.max_concurrent)
         self._stream_semaphore = asyncio.Semaphore(settings.max_concurrent)
         self._app = web.Application(client_max_size=1024)
@@ -137,6 +138,7 @@ class ImageRelay:
         self,
         asset: Asset | UUID,
         *,
+        room: str = "default",
         show_web_qr: bool = False,
         web_qr_size: float = 2,
         web_qr_position: str = "bottom-left",
@@ -152,6 +154,7 @@ class ImageRelay:
             return
         await self._get_preview(
             asset.id if isinstance(asset, Asset) else asset,
+            room=room,
             show_web_qr=show_web_qr,
             web_qr_size=web_qr_size,
             web_qr_position=web_qr_position,
@@ -167,6 +170,7 @@ class ImageRelay:
         self,
         asset: Asset,
         *,
+        room: str = "default",
         show_web_qr: bool = False,
         web_qr_size: float = 2,
         web_qr_position: str = "bottom-left",
@@ -179,6 +183,7 @@ class ImageRelay:
     ) -> None:
         await self.preload(
             asset,
+            room=room,
             show_web_qr=show_web_qr,
             web_qr_size=web_qr_size,
             web_qr_position=web_qr_position,
@@ -194,6 +199,7 @@ class ImageRelay:
         self,
         asset: Asset | UUID,
         *,
+        room: str = "default",
         show_web_qr: bool = False,
         web_qr_size: float = 2,
         web_qr_position: str = "bottom-left",
@@ -211,6 +217,7 @@ class ImageRelay:
         preview = (
             await self._get_preview(
                 media.id,
+                room=room,
                 show_web_qr=show_web_qr,
                 web_qr_size=web_qr_size,
                 web_qr_position=web_qr_position,
@@ -242,6 +249,7 @@ class ImageRelay:
         self,
         asset: Asset,
         *,
+        room: str = "default",
         show_web_qr: bool = False,
         web_qr_size: float = 2,
         web_qr_position: str = "bottom-left",
@@ -254,6 +262,7 @@ class ImageRelay:
     ) -> tuple[str, str]:
         return await self.mint(
             asset,
+            room=room,
             show_web_qr=show_web_qr,
             web_qr_size=web_qr_size,
             web_qr_position=web_qr_position,
@@ -269,6 +278,7 @@ class ImageRelay:
         self,
         asset_id: UUID,
         *,
+        room: str = "default",
         show_web_qr: bool = False,
         web_qr_size: float = 2,
         web_qr_position: str = "bottom-left",
@@ -290,6 +300,7 @@ class ImageRelay:
                 web_qr_opacity,
                 web_qr_lossless,
                 web_qr_quiet_zone,
+                self._dashboard_url(room) if callable(self._dashboard_url) else self._dashboard_url,
             )
             if show_web_qr
             else None
@@ -342,7 +353,7 @@ class ImageRelay:
                     except Exception:
                         logger.warning("asset_location_fetch_failed")
             qr = (
-                self._web_qr(placement.size, placement.quiet_zone)
+                self._web_qr(placement.size, placement.quiet_zone, placement.url)
                 if placement is not None
                 else None
             )
@@ -350,13 +361,15 @@ class ImageRelay:
                 _normalize_preview, preview, location, date, qr, placement, device_time
             )
 
-    def _web_qr(self, size: float, quiet_zone: int) -> Image.Image | None:
-        if self._dashboard_url is None:
+    def _web_qr(self, size: float, quiet_zone: int, url: str | None) -> Image.Image | None:
+        if url is None:
             return None
-        key = (size, quiet_zone)
+        key = (size, quiet_zone, url)
         qr = self._web_qrs.get(key)
         if qr is None:
-            qr = _make_qr(self._dashboard_url, size, quiet_zone)
+            if len(self._web_qrs) >= 64:
+                self._web_qrs.clear()
+            qr = _make_qr(url, size, quiet_zone)
             self._web_qrs[key] = qr
         return qr
 

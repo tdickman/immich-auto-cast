@@ -102,7 +102,7 @@ async def run_from_path(
     supervisor = RuntimeSupervisor(path)
     configure_dashboard = getattr(supervisor, "set_dashboard_access", None)
     if configure_dashboard is not None:
-        configure_dashboard(web_port, password)
+        configure_dashboard(web_port)
     management = ManagementServer(supervisor, password, web_host, web_port)
     stop_task: asyncio.Task[bool] | None = None
     failure_task: asyncio.Task[None] | None = None

@@ -25,6 +25,35 @@ from cast_immich.immich import (
 ASSET_ID = UUID("12345678-1234-4234-8234-123456789abc")
 
 
+async def test_guest_album_page_and_photo_info(serve_app: Any) -> None:
+    album = UUID(int=7)
+
+    async def search(request: web.Request) -> web.Response:
+        body = await request.json()
+        assert body["albumIds"] == [str(album)]
+        assert body["page"] == 3
+        items = [
+            eligible(),
+            eligible(UUID(int=2), isArchived=True),
+            eligible(UUID(int=3), type="VIDEO"),
+        ]
+        return web.json_response({"assets": {"items": items, "nextPage": "4"}})
+
+    async def details(_: web.Request) -> web.Response:
+        return web.json_response(
+            {"exifInfo": {"city": "Bristol", "description": "Summer", "latitude": 52}}
+        )
+
+    app = web.Application()
+    app.router.add_post("/api/search/metadata", search)
+    app.router.add_get("/api/assets/{asset_id}", details)
+    server = await serve_app(app)
+    settings = ImmichSettings(str(server.make_url("/")).rstrip("/"), "secret", 2, 1)
+    async with ImmichClient(settings) as client:
+        assert await client.album_page(album, 3) == ([ASSET_ID], True)
+        assert await client.photo_info(ASSET_ID) == ["Bristol", "Summer"]
+
+
 def eligible(asset_id: UUID = ASSET_ID, **overrides: Any) -> dict[str, Any]:
     value = {
         "id": str(asset_id),

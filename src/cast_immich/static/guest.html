@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#19201d" />
+    <title>Cast Immich · Guest</title>
+    <link rel="manifest" href="/g.webmanifest" />
+    <link rel="icon" href="/g.png" />
+    <link rel="apple-touch-icon" href="/g.png" />
+    <link rel="stylesheet" href="/g.css" />
+    <script defer src="/g.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong>CAST <span>/</span> IMMICH</strong
+      ><button id="install" hidden data-t="install"></button>
+    </header>
+    <main>
+      <p role="alert" id="error"></p>
+      <section id="welcome">
+        <h1 data-t="welcome">Join the slideshow</h1>
+        <p data-t="wifi">
+          Connect to your host’s Wi-Fi, then scan the TV’s QR code or ask your
+          host for a room code.
+        </p>
+        <form id="join">
+          <label
+            ><span data-t="code">Room code</span
+            ><input
+              id="code"
+              required
+              autocomplete="one-time-code"
+              autocapitalize="off"
+              maxlength="16"
+              spellcheck="false" /></label
+          ><button class="primary" data-t="join">Join</button>
+        </form>
+        <noscript>Enable JavaScript to use the remote.</noscript>
+      </section>
+      <section id="remote" hidden>
+        <div class="row">
+          <h1 id="room"></h1>
+          <button id="leave" data-t="leave"></button>
+        </div>
+        <p id="status" role="status"></p>
+        <button id="current" class="image" hidden></button>
+        <div class="row controls">
+          <button id="previous" data-t="prev"></button
+          ><button id="toggle" class="primary"></button
+          ><button id="next" data-t="next"></button>
+        </div>
+        <div class="row" id="actions">
+          <button id="heart"></button><button id="info" data-t="info"></button>
+        </div>
+        <section id="recent" hidden>
+          <h2 data-t="recent"></h2>
+          <div class="grid" id="history"></div>
+        </section>
+        <section id="albums" hidden>
+          <h2><label for="album" data-t="albums"></label></h2>
+          <select id="album"></select>
+          <div id="collection" hidden>
+            <button id="play" data-t="play"></button>
+            <div class="grid" id="photos"></div>
+            <div class="row">
+              <button id="back" data-t="back"></button><span id="page"></span
+              ><button id="more" data-t="more"></button>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+    <dialog id="viewer" aria-labelledby="caption">
+      <div class="row">
+        <button id="close" data-t="close"></button
+        ><button id="zoom" data-t="zoom"></button>
+      </div>
+      <div id="stage"><img id="large" alt="" /></div>
+      <p id="caption" aria-live="polite"></p>
+      <div class="row">
+        <button id="left" data-t="prev"></button
+        ><button id="show" class="primary" data-t="show"></button
+        ><button id="right" data-t="next"></button>
+      </div>
+    </dialog>
+  </body>
+</html>

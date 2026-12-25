@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
+    <meta name="color-scheme" content="light dark">
     <title>Cast Immich Control</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/styles.css">
@@ -21,18 +21,18 @@
     </header>
 
     <main>
-      <section class="outputs-overview" aria-label="Outputs">
-        <div class="output-rail" id="output-list" role="tablist" aria-label="Outputs"></div>
+      <section class="outputs-overview" aria-label="Choose a room">
+        <div class="output-rail" id="output-list" role="tablist" aria-label="Rooms"></div>
       </section>
 
       <section class="no-output-state" id="no-output-state" hidden aria-labelledby="no-output-title">
         <p class="eyebrow">Setup required</p>
-        <h1 id="no-output-title">Add your first output.</h1>
-        <p>Open Settings, name a room, and choose its Chromecast receiver.</p>
+        <h1 id="no-output-title">Add your first room.</h1>
+        <p>Open Settings, name a room, and choose its Chromecast device.</p>
         <button class="save-button" id="open-settings-button" type="button">Open settings</button>
       </section>
 
-      <div id="selected-workspace" hidden>
+      <div id="selected-workspace" role="tabpanel" hidden>
       <section class="playback-gallery" aria-label="Media playback">
         <div class="now-panel" aria-labelledby="current-title">
           <h1 id="current-title">Now showing</h1>
@@ -41,21 +41,21 @@
               <p class="empty-state">No media is currently casting.</p>
             </div>
             <div class="now-controls">
-              <p class="stage-note" id="ownership-note">Connecting to your receiver...</p>
+              <p class="stage-note" id="ownership-note">Connecting to your TV...</p>
               <div class="control-console">
           <div class="receiver-readout">
             <div class="autocast-countdown" id="autocast-status" role="timer" hidden>
               <span class="countdown-dot" aria-hidden="true"></span>
-              <span>Autocast in 30s</span>
+              <span>Automatic playback in 30s</span>
             </div>
             <div class="source-control">
-              <label>Media source
+              <label>Choose photos
                 <select id="source-kind">
                   <option value="timeline">Any photo from the timeline</option>
                   <option value="video" disabled>Videos only (temporarily unavailable)</option>
                   <option value="album">Album</option>
                   <option value="person">Person</option>
-                  <option value="search">AI search</option>
+                  <option value="search">Search photos</option>
                   <option value="event:on_this_day">On this day</option>
                   <option value="event:recent_favorites">Recent favorites</option>
                   <option value="event:last_month">Last month</option>
@@ -71,7 +71,7 @@
                 <select id="person-select"><option value="">Choose a person</option></select>
               </label>
               <form id="search-source">
-                <label>AI search term<input id="search-query" maxlength="200" placeholder="e.g. snowy mountains"></label>
+                <label>Search terms<input id="search-query" maxlength="200" placeholder="e.g. snowy mountains"></label>
                 <button class="source-apply" type="submit">Use search</button>
               </form>
               <form id="filter-source">
@@ -88,21 +88,23 @@
           </div>
           <div class="transport" aria-label="Playback controls">
             <button class="control-button primary" id="rotation-toggle" type="button">
-              <span class="button-mark">Ⅱ</span><span>Pause rotation</span>
+              <span class="button-mark" aria-hidden="true">Ⅱ</span><span>Pause slideshow</span>
             </button>
             <button class="control-button" id="next-button" type="button">
-              <span class="button-mark">→</span><span>Next item</span>
+              <span class="button-mark" aria-hidden="true">→</span><span>Next photo</span>
             </button>
             <button class="control-button" id="autocast-toggle" type="button">
-              <span class="button-mark">A</span><span>Disable autocast</span>
+              <span class="button-mark" aria-hidden="true">A</span><span>Turn off automatic playback</span>
             </button>
             <button class="control-button danger" id="stop-button" type="button" hidden>
-              <span class="button-mark">■</span><span>Stop cast</span>
+              <span class="button-mark" aria-hidden="true">■</span><span>Stop cast</span>
             </button>
           </div>
+          <p class="stage-note help">Turning off automatic playback ends the slideshow. Stop cast also ends other apps playing on this TV.</p>
               </div>
             </div>
           </div>
+          <p id="seconds" class="stage-note" hidden></p>
           <div class="next-photo-countdown" id="next-photo-countdown" role="timer" aria-label="Next photo countdown" hidden>
             <span aria-hidden="true"></span>
           </div>
@@ -114,20 +116,20 @@
             </div>
             <span class="history-count" id="upcoming-count">0</span>
           </div>
-          <p class="section-note">Open an item in Immich, or use its corner control to play from there.</p>
-          <div class="contact-sheet" id="upcoming-list" aria-live="polite">
+          <p class="section-note">Open a photo in Immich or press ▶ to show it on the TV.</p>
+          <div class="contact-sheet" id="upcoming-list">
             <p class="empty-state">Media appears here when casting starts.</p>
           </div>
         </div>
         <div class="gallery-panel history-panel" aria-labelledby="history-title">
           <div class="section-heading">
             <div>
-              <h2 id="history-title">Previously shown</h2>
+              <h2 id="history-title">Recently shown</h2>
             </div>
             <span class="history-count" id="history-count">0</span>
           </div>
-          <p class="section-note">Open an item in Immich, or use its corner control to play from there.</p>
-          <div class="contact-sheet" id="history-list" aria-live="polite">
+          <p class="section-note">Open a photo in Immich or press ▶ to show it on the TV.</p>
+          <div class="contact-sheet" id="history-list">
             <p class="empty-state">No media shown yet.</p>
           </div>
         </div>
@@ -136,7 +138,7 @@
 
       <details class="settings-section">
         <summary>
-          <span><strong id="settings-title">Settings</strong><small>Receiver, Immich, and rotation</small></span>
+          <span><strong id="settings-title">Settings</strong><small>TVs, Immich and slideshow</small></span>
           <span class="summary-action">Edit</span>
         </summary>
         <form id="settings-form" class="settings-form">
@@ -159,15 +161,15 @@
 
           <fieldset>
             <legend>Discovery</legend>
-            <p class="field-hint">Scan once to populate the receiver selector for every output.</p>
+            <p class="field-hint">Find Chromecast devices on your Wi-Fi network.</p>
             <button class="inline-button" id="discover-button" type="button">Scan the network</button>
           </fieldset>
           </div>
 
           <section class="output-settings" aria-labelledby="output-settings-title">
             <div class="output-settings-heading">
-              <div><h2 id="output-settings-title">Outputs</h2><p class="field-hint">Each output keeps its own receiver, source, and rotation schedule.</p></div>
-              <button class="inline-button" type="button" data-settings-action="add">Add output</button>
+              <div><h2 id="output-settings-title">Rooms</h2><p class="field-hint">Each room has its own TV, photos and slideshow settings.</p></div>
+              <button class="inline-button" type="button" data-settings-action="add">Add room</button>
             </div>
             <div id="output-settings-list"></div>
           </section>

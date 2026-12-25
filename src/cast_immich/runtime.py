@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlencode
 from uuid import UUID
 
 from .cast import CastAdapter, DiscoveredChromecast, discover_chromecasts
@@ -38,6 +37,7 @@ from .immich import (
     Preview,
     SourceKind,
 )
+from .invites import Invites
 from .relay import ImageRelay
 
 
@@ -151,12 +151,13 @@ class ServiceGraph:
         if dashboard_url is None:
             host = settings.relay.advertised_host
             authority = f"[{host}]" if ":" in host else host
-            dashboard_url = f"http://{authority}:8080/"
+            dashboard_url = f"http://{authority}:8080/g"
+        self.invites = Invites(dashboard_url)
         self._relay = ImageRelay(
             settings.relay,
             self._immich,
             max_tokens=max(32, len(settings.outputs) * 12),
-            dashboard_url=dashboard_url,
+            dashboard_url=self.invites.url,
         )
         self._outputs: dict[str, _OutputRuntime] = {}
         for output in settings.outputs:
@@ -286,6 +287,15 @@ class ServiceGraph:
         with contextlib.suppress(asyncio.CancelledError):
             await seek_task
         return CommandResult.FAILED
+
+    async def guest_page(self, album: UUID, page: int) -> tuple[list[UUID], bool]:
+        return await self._immich.album_page(album, page)
+
+    async def guest_preview(self, asset: UUID) -> Preview:
+        return await self._immich.fetch_preview(asset, self._thumbnail_max_bytes)
+
+    async def guest_info(self, asset: UUID) -> list[str]:
+        return await self._immich.photo_info(asset)
 
     async def albums(self) -> tuple[Album, ...]:
         return await self._immich.list_albums()
@@ -444,8 +454,8 @@ class RuntimeSupervisor:
         self._graph_monitor: asyncio.Task[None] | None = None
         self._failures: asyncio.Queue[BaseException] = asyncio.Queue(maxsize=1)
 
-    def set_dashboard_access(self, port: int, password: str) -> None:
-        """Set the externally reachable authenticated dashboard URL before activation."""
+    def set_dashboard_access(self, port: int) -> None:
+        """Set the guest invitation address before activation."""
         if self._started:
             raise RuntimeError("dashboard port cannot change after startup")
         if self._graph_factory is not ServiceGraph:
@@ -454,12 +464,15 @@ class RuntimeSupervisor:
         def graph_factory(settings: Settings, history: HistoryStore) -> ServiceGraph:
             host = settings.relay.advertised_host
             authority = f"[{host}]" if ":" in host else host
-            query = urlencode({"password": password})
-            return ServiceGraph(
-                settings, history, dashboard_url=f"http://{authority}:{port}/?{query}"
-            )
+            return ServiceGraph(settings, history, dashboard_url=f"http://{authority}:{port}/g")
 
         self._graph_factory = graph_factory
+
+    @property
+    def guest_graph(self) -> ServiceGraph | None:
+        if self._mode is RuntimeMode.ACTIVE and isinstance(self._graph, ServiceGraph):
+            return self._graph
+        return None
 
     @property
     def history_store(self) -> HistoryStore:

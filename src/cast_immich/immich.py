@@ -487,6 +487,40 @@ class ImmichClient:
             page += 1
         return tuple(sorted(people.values(), key=lambda person: person.name.casefold()))
 
+    async def album_page(self, album: UUID, page: int) -> tuple[list[UUID], bool]:
+        data = await self._json_request(
+            "POST",
+            "/api/search/metadata",
+            json={
+                "albumIds": [str(album)],
+                "page": page,
+                "size": 12,
+                "type": "IMAGE",
+                "withDeleted": False,
+                "isOffline": False,
+                "order": "desc",
+            },
+        )
+        assets = data.get("assets") if isinstance(data, dict) else None
+        if not isinstance(assets, dict) or not isinstance(assets.get("items"), list):
+            raise PermanentImmichError("Invalid album response")
+        ids = [
+            a.id
+            for item in assets["items"]
+            if (a := self._parse_eligible_asset(item, require_timeline=False))
+        ]
+        return ids, bool(assets.get("nextPage"))
+
+    async def photo_info(self, asset: UUID) -> list[str]:
+        data = await self._json_request("GET", f"/api/assets/{asset}")
+        exif = data.get("exifInfo") if isinstance(data, dict) else None
+        caption = exif.get("description") if isinstance(exif, dict) else None
+        return [
+            v
+            for v in (self._parse_date(data), self._parse_location(data), caption)
+            if isinstance(v, str) and v.strip()
+        ]
+
     async def fetch_location(self, asset_id: UUID) -> str | None:
         return (await self.fetch_metadata(asset_id))[0]
 

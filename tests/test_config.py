@@ -226,6 +226,10 @@ def test_editable_settings_round_trip_every_value_and_mask_key(tmp_path: Path) -
         candidate_batch=31,
         show_device_time=True,
         show_web_qr=True,
+        guest_controls=False,
+        guest_history=False,
+        guest_details=True,
+        guest_albums="00000000-0000-0000-0000-000000000007",
         web_qr_size=3.5,
         web_qr_position="top-right",
         web_qr_inset_x=72,
@@ -245,6 +249,10 @@ def test_editable_settings_round_trip_every_value_and_mask_key(tmp_path: Path) -
     assert reloaded.settings.immich.api_key == "new-origin-secret"
     assert reloaded.settings.service.log_level == "DEBUG"
     assert reloaded.settings.outputs[0].rotation.show_web_qr is True
+    assert not reloaded.settings.outputs[0].guest_controls
+    assert not reloaded.settings.outputs[0].guest_history
+    assert reloaded.settings.outputs[0].guest_details
+    assert reloaded.settings.outputs[0].guest_albums == form["outputs"][0]["guest_albums"]
     assert reloaded.settings.outputs[0].rotation.show_device_time is True
     assert reloaded.form_values["outputs"][0]["show_device_time"] is True
     assert reloaded.form_values["outputs"][0]["show_web_qr"] is True

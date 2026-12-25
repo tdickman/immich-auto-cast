@@ -84,6 +84,7 @@ class Relay(Protocol):
         self,
         asset: Asset,
         *,
+        room: str = "default",
         show_web_qr: bool = False,
         web_qr_size: float = 2,
         web_qr_position: str = "bottom-left",
@@ -99,6 +100,7 @@ class Relay(Protocol):
         self,
         asset: Asset,
         *,
+        room: str = "default",
         show_web_qr: bool = False,
         web_qr_size: float = 2,
         web_qr_position: str = "bottom-left",
@@ -324,7 +326,7 @@ class Coordinator:
         return await completion
 
     async def seek(self, target_kind: str, target_id: str, request_id: str) -> CommandResult:
-        if target_kind not in {"history", "upcoming"} or not target_id:
+        if target_kind not in {"history", "upcoming", "approved"} or not target_id:
             return CommandResult.REFUSED_INVALID_TARGET
         if not request_id:
             raise ValueError("request_id must not be blank")
@@ -541,6 +543,9 @@ class Coordinator:
         event.completion.set_result(True)
 
     async def _seek_sequence(self, event: CommandEvent) -> tuple[Asset, ...] | None:
+        if event.target_kind == "approved":
+            target = UUID(str(event.target_id))
+            return (Asset(target), *(a for a in self._upcoming if a.id != target))
         if event.target_kind == "upcoming":
             try:
                 target = UUID(str(event.target_id))
@@ -1026,6 +1031,7 @@ class Coordinator:
                 if self._settings.show_web_qr or self._settings.show_device_time:
                     await preload_media(
                         asset,
+                        room=self._output_id or "default",
                         show_web_qr=self._settings.show_web_qr,
                         web_qr_size=self._settings.web_qr_size,
                         web_qr_position=self._settings.web_qr_position,
@@ -1051,6 +1057,7 @@ class Coordinator:
             if self._settings.show_web_qr or self._settings.show_device_time:
                 url, content_type = await mint_media(
                     asset,
+                    room=self._output_id or "default",
                     show_web_qr=self._settings.show_web_qr,
                     web_qr_size=self._settings.web_qr_size,
                     web_qr_position=self._settings.web_qr_position,

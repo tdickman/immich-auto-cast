@@ -94,6 +94,10 @@ class OutputSettings:
     name: str
     chromecast: ChromecastSettings
     rotation: RotationSettings
+    guest_controls: bool = True
+    guest_history: bool = True
+    guest_details: bool = False
+    guest_albums: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +167,10 @@ def default_form_values() -> dict[str, Any]:
                 "video_max_duration": 30,
                 "video_muted": True,
                 "show_web_qr": False,
+                "guest_controls": True,
+                "guest_history": True,
+                "guest_details": False,
+                "guest_albums": "",
                 "web_qr_size": 2,
                 "web_qr_position": "bottom-left",
                 "web_qr_inset_x": 36,
@@ -388,6 +396,15 @@ def _parse_candidate(
             or not 0 <= web_qr_quiet_zone <= 8
         ):
             _fail(f"{section}.web_qr_quiet_zone must be between 0 and 8")
+        album_ids = output.get("guest_albums", "")
+        if not isinstance(album_ids, str):
+            _fail(f"{section}.guest_albums must be comma-separated album IDs")
+        try:
+            approved = ",".join(
+                dict.fromkeys(str(UUID(i.strip())) for i in album_ids.split(",") if i.strip())
+            )
+        except ValueError:
+            _fail(f"{section}.guest_albums must contain valid album IDs")
         outputs.append(
             OutputSettings(
                 output_id,
@@ -433,6 +450,10 @@ def _parse_candidate(
                     web_qr_quiet_zone,
                     _boolean(output.get("show_device_time", False), f"{section}.show_device_time"),
                 ),
+                _boolean(output.get("guest_controls", True), f"{section}.guest_controls"),
+                _boolean(output.get("guest_history", True), f"{section}.guest_history"),
+                _boolean(output.get("guest_details", False), f"{section}.guest_details"),
+                approved,
             )
         )
         output_ids.add(output_id)
@@ -507,6 +528,10 @@ def _form_values(settings: Settings, path: Path) -> dict[str, Any]:
                 "video_max_duration": output.rotation.video_max_duration,
                 "video_muted": output.rotation.video_muted,
                 "show_web_qr": output.rotation.show_web_qr,
+                "guest_controls": output.guest_controls,
+                "guest_history": output.guest_history,
+                "guest_details": output.guest_details,
+                "guest_albums": output.guest_albums,
                 "web_qr_size": output.rotation.web_qr_size,
                 "web_qr_position": output.rotation.web_qr_position,
                 "web_qr_inset_x": output.rotation.web_qr_inset_x,
@@ -600,6 +625,10 @@ def _serialize_configuration(
         "video_max_duration",
         "video_muted",
         "show_web_qr",
+        "guest_controls",
+        "guest_details",
+        "guest_history",
+        "guest_albums",
         "web_qr_size",
         "web_qr_position",
         "web_qr_inset_x",

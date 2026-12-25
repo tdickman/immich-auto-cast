@@ -91,11 +91,9 @@ revision = 0
 """
 
 
-def test_dashboard_access_is_embedded_in_runtime_qr_url(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_runtime_qr_uses_guest_address(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     supervisor = RuntimeSupervisor(tmp_path / "config.toml")
-    supervisor.set_dashboard_access(9080, "spaces & symbols")
+    supervisor.set_dashboard_access(9080)
     settings = prepare_settings(
         tmp_path / "config.toml", form(), expected_revision=0, environ={}
     ).document.settings
@@ -108,7 +106,7 @@ def test_dashboard_access_is_embedded_in_runtime_qr_url(
     monkeypatch.setattr("cast_immich.runtime.ServiceGraph", capture_graph)
     supervisor._graph_factory(settings, supervisor.history_store)
 
-    assert captured["url"] == "http://192.168.1.8:9080/?password=spaces+%26+symbols"
+    assert captured["url"] == "http://192.168.1.8:9080/g"
 
 
 class FakeGraph:

@@ -33,7 +33,7 @@ On Raspberry Pi OS or another Debian-based systemd distribution, clone the repos
 ./scripts/install.sh
 ```
 
-The installer installs system packages and `uv` as needed, creates the locked production environment in `.venv`, and installs an `immich-auto-cast.service` system service. The service starts at boot, runs as the checkout owner, and restarts after failures. It continues in dashboard setup mode if `config.toml` does not exist yet. Read `web-password` on the host or use the authenticated QR code to authorize a browser.
+The installer installs system packages and `uv` as needed, creates the locked production environment in `.venv`, and installs an `immich-auto-cast.service` system service. The service starts at boot, runs as the checkout owner, and restarts after failures. It continues in dashboard setup mode if `config.toml` does not exist yet. Read `web-password` on the host to authorize an administrator browser.
 
 The dashboard binds to `127.0.0.1:8080` by default. To make it available to devices on a trusted LAN, reinstall with an explicit bind address (do not expose it to an untrusted network):
 
@@ -62,7 +62,21 @@ To use the dashboard from another trusted-LAN device, bind its separate manageme
 uv run cast-immich --config config.toml --web-host 0.0.0.0 --web-port 8080
 ```
 
-There is no dashboard login. Do not expose the management port to the public internet, an untrusted VLAN, or a public reverse proxy. Browser mutations use same-origin and CSRF defenses, but any client with direct trusted-LAN access can operate the service.
+Keep the management port on a trusted LAN. The built-in server uses plain HTTP. Do not publish it on the public internet or an untrusted VLAN.
+
+## Guest remote
+
+**Upgrading from administrator QR codes:** replace `web-password` with a new random value and restart the service if anyone scanned an old QR code. This invalidates existing administrator cookies and links. Wait for a new photo before sharing the TV code.
+
+1. Make the dashboard reachable on the trusted Wi-Fi as described above. Set `relay.advertised_host` to the LAN IP address of the service.
+2. In **Settings → Rooms → Guest remote**, enable **Show guest QR code** for a room. Choose permissions, select any shared albums and save. The QR appears on newly rendered photos without a caption.
+3. Scan the TV code, or use **Get guest address and room code** and share the `/g` address and code. Codes last an hour from creation and rotate after 30 minutes on the next frame or invitation. If a paused photo has an expired code, use the manual option or advance the slideshow.
+
+Guest sessions last two hours and are limited to one room. Leaving ends that session; restarting or replacing the service configuration ends all sessions. Guests can see the current photo, plus recent photos by default (including photos shown before they joined). Review the active slideshow and its recent history before sharing. The album list limits guest browsing and album changes; it does not filter the host’s slideshow. Album changes affect the whole room and persist until changed again.
+
+Tap a photo to enlarge it, pinch or use Zoom, and swipe or use the arrow buttons to browse. Swiping the remote’s main photo changes the TV when controls are enabled. Open a shared album to request an individual photo with **Show on TV**. Hearts are shared counts for active guest sessions in that room and never change Immich favourites.
+
+The remote follows the browser language (English, Spanish or French) and colour scheme. Installation depends on browser support and a secure context (HTTPS or localhost). On plain LAN HTTP, bookmark `/g` or use a home-screen shortcut. The remote requires a connection; photos are not cached for offline use.
 
 The first valid configuration atomically creates `installation-id` beside the configuration. Persist this non-secret file across restarts so the service can recognize its own existing Cast session. `state.json` stores pause/autocast settings, selected sources, recent-image exclusion, and at most 10 confirmed display records; keep it beside the configuration and writable by the service.
 
@@ -77,7 +91,11 @@ The first valid configuration atomically creates `installation-id` beside the co
 - `outputs.idle_debounce`: short status-stabilization setting retained for configuration compatibility.
 - `outputs.load_timeout`: time allowed for media status to confirm a load.
 - `outputs.video_max_duration` and `outputs.video_muted`: reserved video settings. Video selection is temporarily disabled; see [`docs/video-support.md`](docs/video-support.md).
-- `outputs.show_web_qr`: overlays a small bottom-left QR code linking to and authenticating with the dashboard. Disabled by default.
+- `outputs.show_web_qr`: enables guest access and overlays a room-specific QR code. Disabled by default.
+- `outputs.guest_controls`: allow pause, resume, next, replay and shared album requests while the slideshow owns the TV (default `true`).
+- `outputs.guest_history`: share recent photos (default `true`).
+- `outputs.guest_details`: share capture date, city/region and Immich description when available (default `false`).
+- `outputs.guest_albums`: comma-separated album UUIDs, empty by default.
 - `outputs.web_qr_size`: QR module scale from 1 (tiny) through 6 (largest), defaulting to 2 and supporting fractional values such as 1.25 or 1.5.
 - `outputs.web_qr_position`, `outputs.web_qr_inset_x`, and `outputs.web_qr_inset_y`: per-output corner and exact 1280x720 canvas insets.
 - `outputs.web_qr_opacity`: translucent QR surround opacity from 0% through 100%, defaulting to 75%. At 0%, the surround disappears while the QR core remains opaque black-on-white.
