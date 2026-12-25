@@ -364,6 +364,34 @@ async def test_ai_search_uses_smart_search_contract(serve_app: Any) -> None:
     assert observed["body"]["size"] == 40
 
 
+async def test_smart_search_or_combines_unique_eligible_matches(serve_app: Any) -> None:
+    queries: list[str] = []
+    results = {
+        "orange trees": [eligible(), eligible(UUID(int=2)), eligible(UUID(int=3))],
+        "empty": [],
+        "sandy beaches": [eligible(), eligible(UUID(int=4)), eligible(UUID(int=5), type="VIDEO")],
+    }
+
+    async def search(request: web.Request) -> web.Response:
+        query = (await request.json())["query"]
+        queries.append(query)
+        return web.json_response({"assets": {"items": results[query]}})
+
+    app = web.Application()
+    app.router.add_post("/api/search/smart", search)
+    server = await serve_app(app)
+    settings = ImmichSettings(str(server.make_url("/")).rstrip("/"), "secret", 2, 1)
+    source = PhotoSource(
+        SourceKind.SEARCH, query="orange trees  OR  empty or sandy beaches Or orange trees"
+    )
+    async with ImmichClient(settings) as client:
+        selected = await client.select_assets_for({UUID(int=3)}, 40, 10, source)
+
+    assert queries == list(results)
+    assert len(selected) == 3
+    assert {asset.id for asset in selected} == {ASSET_ID, UUID(int=2), UUID(int=4)}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("source", "expected"),

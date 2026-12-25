@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -199,19 +200,27 @@ class ImmichClient:
         elif source.kind is SourceKind.PERSON and source.id is not None:
             payload["personIds"] = [str(source.id)]
         elif source.kind is SourceKind.SEARCH and source.query:
-            payload["query"] = source.query
-            payload["page"] = 1
+            return await self._select_smart_search(recent, count, source, payload)
         elif source.kind is SourceKind.EVENT and source.collection is not None:
             self._apply_event_filter(payload, source)
         elif source.kind is SourceKind.FILTER:
             self._apply_custom_filter(payload, source)
         else:
             raise ValueError("invalid media source")
-        path = "/api/search/smart" if source.kind is SourceKind.SEARCH else "/api/search/random"
-        if path == "/api/search/random":
-            return await self._select_from_random_pool(recent, batch_size, count, source, payload)
-        candidates = await self._request_candidates(path, payload, source)
-        selected = [asset for asset in candidates if asset.id not in recent]
+        return await self._select_from_random_pool(recent, batch_size, count, source, payload)
+
+    async def _select_smart_search(
+        self, recent: set[UUID], count: int, source: PhotoSource, payload: dict[str, Any]
+    ) -> tuple[Asset, ...]:
+        assert source.query
+        phrases = re.split(r"\s+(?:or\s+)+", source.query.strip(), flags=re.IGNORECASE)
+        matches: dict[UUID, Asset] = {}
+        for phrase in dict.fromkeys(phrases):
+            candidates = await self._request_candidates(
+                "/api/search/smart", dict(payload, query=phrase, page=1), source
+            )
+            matches.update((asset.id, asset) for asset in candidates if asset.id not in recent)
+        selected = list(matches.values())
         if not selected:
             raise AssetUnavailable("Immich returned no eligible new media")
         random.SystemRandom().shuffle(selected)

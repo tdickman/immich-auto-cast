@@ -68,9 +68,9 @@ const messages = {
     "Rechercher et afficher sur la TV",
   ],
   example: [
-    "Try “dogs on the beach”",
-    "Prueba «perros en la playa»",
-    "Essayez « chiens à la plage »",
+    "Try “dogs OR cats”",
+    "Prueba «perros OR gatos»",
+    "Essayez « chiens OR chats »",
   ],
   noResults: [
     "No matching photos. Try another search.",

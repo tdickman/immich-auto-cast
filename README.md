@@ -130,6 +130,8 @@ The dashboard uses same-origin JSON endpoints under `/api`. Status, config, disc
 
 The selected source can be the normal timeline, an album, a detected person, an Immich AI search term, an event collection, or a date/location filter. Event collections include photos from this day in prior years, favorites from the last 90 days, the previous calendar month, the current season in prior years, and photos of a selected person from the last 365 days. Date bounds are inclusive; city, state/region, and country filters use Immich's metadata fields. Active sources remain image-only. Trashed, archived, offline, video, and audio assets are excluded. Images are normalized before relay and include their capture date beneath the location when Immich provides it. Each output can optionally show the service device's local time above that metadata. Video selection is visibly disabled in the dashboard and rejected by the management API pending a compatible transcoding design.
 
+In either the dashboard or guest search field, separate phrases with `OR` to mix photos matching any phrase. For example, `snowy mountains OR sandy beaches` runs two Immich smart searches and shuffles the combined results, counting each photo once. The operator is case-insensitive and needs spaces on both sides.
+
 Eligible random-search results are retained per source and consumed before Immich is queried again. The pool refills at a low-water mark so the 10-photo queue stays populated without running PostgreSQL's random ordering for every rotation. `On this day` cycles through the matching photos already found after every unique photo has been shown; unavailable assets are removed from that cycle.
 
 ## Network
