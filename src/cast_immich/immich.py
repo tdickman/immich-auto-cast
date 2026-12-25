@@ -120,6 +120,14 @@ class Preview:
     content_type: str
 
 
+class SearchCycle:
+    """One room's progress through a single smart search."""
+
+    def __init__(self) -> None:
+        self.pages: dict[str, int] = {}
+        self.pool: deque[Asset] = deque()
+
+
 class ImmichClient:
     def __init__(
         self,
@@ -184,6 +192,10 @@ class ImmichClient:
         batch_size: int,
         count: int,
         source: PhotoSource,
+        *,
+        cycle: SearchCycle | None = None,
+        queued: frozenset[UUID] = frozenset(),
+        history: tuple[UUID, ...] = (),
     ) -> tuple[Asset, ...]:
         video_only = source.kind is SourceKind.VIDEO
         payload: dict[str, Any] = {
@@ -200,7 +212,9 @@ class ImmichClient:
         elif source.kind is SourceKind.PERSON and source.id is not None:
             payload["personIds"] = [str(source.id)]
         elif source.kind is SourceKind.SEARCH and source.query:
-            return await self._select_smart_search(recent, count, source, payload)
+            return await self._select_smart_search(
+                recent, count, source, payload, cycle or SearchCycle(), queued, history
+            )
         elif source.kind is SourceKind.EVENT and source.collection is not None:
             self._apply_event_filter(payload, source)
         elif source.kind is SourceKind.FILTER:
@@ -210,21 +224,70 @@ class ImmichClient:
         return await self._select_from_random_pool(recent, batch_size, count, source, payload)
 
     async def _select_smart_search(
-        self, recent: set[UUID], count: int, source: PhotoSource, payload: dict[str, Any]
+        self,
+        recent: set[UUID],
+        count: int,
+        source: PhotoSource,
+        payload: dict[str, Any],
+        cycle: SearchCycle,
+        queued: frozenset[UUID],
+        history: tuple[UUID, ...],
     ) -> tuple[Asset, ...]:
         assert source.query
         phrases = re.split(r"\s+(?:or\s+)+", source.query.strip(), flags=re.IGNORECASE)
-        matches: dict[UUID, Asset] = {}
-        for phrase in dict.fromkeys(phrases):
-            candidates = await self._request_candidates(
-                "/api/search/smart", dict(payload, query=phrase, page=1), source
-            )
-            matches.update((asset.id, asset) for asset in candidates if asset.id not in recent)
-        selected = list(matches.values())
-        if not selected:
-            raise AssetUnavailable("Immich returned no eligible new media")
-        random.SystemRandom().shuffle(selected)
-        return tuple(selected[:count])
+        # Drain each shuffled batch before requesting the next page. A partial
+        # pass cannot establish exhaustion: earlier photos may now be fresh.
+        fallback: dict[UUID, Asset] = {}
+        full_pass = False
+        while True:
+            selected: list[Asset] = []
+            while cycle.pool and len(selected) < count:
+                asset = cycle.pool.popleft()
+                if asset.id in queued:
+                    continue
+                if asset.id in recent:
+                    fallback[asset.id] = asset
+                else:
+                    selected.append(asset)
+            if selected:
+                return tuple(selected)
+            if not cycle.pages:
+                if full_pass:
+                    break
+                full_pass = True
+                fallback.clear()
+                cycle.pages = dict.fromkeys(phrases, 1)
+
+            matches: dict[UUID, Asset] = {}
+            following: dict[str, int] = {}
+            for phrase, page in cycle.pages.items():
+                data = await self._json_request(
+                    "POST", "/api/search/smart", json=dict(payload, query=phrase, page=page)
+                )
+                assets = data.get("assets") if isinstance(data, dict) else None
+                if not isinstance(assets, dict):
+                    raise PermanentImmichError("Invalid Immich smart search response")
+                matches.update((a.id, a) for a in self._parse_candidates(data, source))
+                next_page = assets.get("nextPage")
+                if next_page is not None:
+                    try:
+                        number = int(str(next_page))
+                    except ValueError:
+                        raise PermanentImmichError("Invalid smart search next page") from None
+                    if number <= page:
+                        raise PermanentImmichError("Smart search pagination did not advance")
+                    following[phrase] = number
+            batch = list(matches.values())
+            random.SystemRandom().shuffle(batch)
+            cycle.pool.extend(batch)
+            cycle.pages = following
+
+        if not fallback:
+            raise AssetUnavailable("Immich returned no eligible media")
+        # Prefer the least recently displayed photos, including in small searches.
+        order = {asset_id: i for i, asset_id in enumerate(history)}
+        recycled = sorted(fallback.values(), key=lambda a: order.get(a.id, -1))
+        return tuple(recycled[:count])
 
     async def _select_from_random_pool(
         self,

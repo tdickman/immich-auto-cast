@@ -19,6 +19,7 @@ from cast_immich.immich import (
     MediaType,
     PermanentImmichError,
     PhotoSource,
+    SearchCycle,
     SourceKind,
 )
 
@@ -390,6 +391,66 @@ async def test_smart_search_or_combines_unique_eligible_matches(serve_app: Any) 
     assert queries == list(results)
     assert len(selected) == 3
     assert {asset.id for asset in selected} == {ASSET_ID, UUID(int=2), UUID(int=4)}
+
+
+async def test_search_pages_each_phrase_then_recycles_oldest_unqueued(serve_app: Any) -> None:
+    calls: list[tuple[str, int]] = []
+    old, fresh, queued = (UUID(int=i) for i in range(1, 4))
+    pages = {
+        ("snow", 1): ([eligible(old)], "2"),
+        ("trees", 1): ([eligible(queued)], None),
+        ("snow", 2): ([eligible(type="VIDEO")], "3"),
+        ("snow", 3): ([eligible(fresh)], None),
+    }
+
+    async def search(request: web.Request) -> web.Response:
+        body = await request.json()
+        calls.append((body["query"], body["page"]))
+        items, following = pages[calls[-1]]
+        return web.json_response({"assets": {"items": items, "nextPage": following}})
+
+    app = web.Application()
+    app.router.add_post("/api/search/smart", search)
+    server = await serve_app(app)
+    settings = ImmichSettings(str(server.make_url("/")).rstrip("/"), "secret", 2, 1)
+    source = PhotoSource(SourceKind.SEARCH, query="snow OR trees")
+    cycle = SearchCycle()
+    async with ImmichClient(settings) as client:
+        first = await client.select_assets_for({old, queued}, 1, 1, source, cycle=cycle)
+        assert [a.id for a in first] == [fresh]
+        assert calls == list(pages)
+        second = await client.select_assets_for(
+            {old, fresh, queued},
+            1,
+            3,
+            source,
+            cycle=cycle,
+            queued=frozenset({queued}),
+            history=(fresh, old),
+        )
+        assert [a.id for a in second] == [fresh, old]
+        assert calls == list(pages) * 2
+
+
+async def test_search_keeps_page_progress_per_room(serve_app: Any) -> None:
+    calls: list[int] = []
+
+    async def search(request: web.Request) -> web.Response:
+        page = (await request.json())["page"]
+        calls.append(page)
+        items = [eligible(UUID(int=page * 10 + i)) for i in range(2)]
+        return web.json_response({"assets": {"items": items, "nextPage": page + 1}})
+
+    app = web.Application()
+    app.router.add_post("/api/search/smart", search)
+    server = await serve_app(app)
+    settings = ImmichSettings(str(server.make_url("/")).rstrip("/"), "secret", 2, 1)
+    source = PhotoSource(SourceKind.SEARCH, query="snow")
+    room = SearchCycle()
+    async with ImmichClient(settings) as client:
+        for cycle in (room, room, SearchCycle(), room):
+            await client.select_assets_for(set(), 2, 1, source, cycle=cycle)
+    assert calls == [1, 1, 2]
 
 
 @pytest.mark.asyncio

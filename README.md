@@ -132,6 +132,8 @@ The selected source can be the normal timeline, an album, a detected person, an 
 
 In either the dashboard or guest search field, separate phrases with `OR` to mix photos matching any phrase. For example, `snowy mountains OR sandy beaches` runs two Immich smart searches and shuffles the combined results, counting each photo once. The operator is case-insensitive and needs spaces on both sides.
 
+Each room works through successive pages of search results independently. When every eligible match is recent, the slideshow reuses older photos first and skips photos already in the upcoming queue.
+
 Eligible random-search results are retained per source and consumed before Immich is queried again. The pool refills at a low-water mark so the 10-photo queue stays populated without running PostgreSQL's random ordering for every rotation. `On this day` cycles through the matching photos already found after every unique photo has been shown; unavailable assets are removed from that cycle.
 
 ## Network

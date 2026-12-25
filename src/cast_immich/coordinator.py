@@ -28,6 +28,7 @@ from .immich import (
     ImmichFailureKind,
     MediaType,
     PhotoSource,
+    SearchCycle,
     SourceKind,
 )
 
@@ -296,6 +297,7 @@ class Coordinator:
         self._recent: deque[UUID] = deque(maxlen=settings.recent_history)
         self._upcoming: deque[Asset] = deque(maxlen=10)
         self._source = PhotoSource()
+        self._search_cycle = SearchCycle()
         self._startup_pending = True
         self._reclaim_pending = False
         self._reclaim_asset: UUID | None = None
@@ -535,6 +537,7 @@ class Coordinator:
         owned = self._ownership_current()
         self._invalidate_work(preserve_expected=owned is not None)
         self._upcoming.clear()
+        self._search_cycle = SearchCycle()
         self._source = source
         self._failure_count = 0
         self._immich_failure = None
@@ -948,14 +951,23 @@ class Coordinator:
             candidates = list(self._upcoming)
             needed = 11 - len(candidates)
             try:
-                recent = set(self._recent) | {asset.id for asset in candidates}
+                queued = frozenset(asset.id for asset in candidates)
+                recent = set(self._recent) | queued
                 source_selector = getattr(self._selector, "select_assets_for", None)
                 if source_selector is not None:
+                    options = {}
+                    if self._source.kind is SourceKind.SEARCH:
+                        options = {
+                            "cycle": self._search_cycle,
+                            "queued": queued,
+                            "history": tuple(self._recent),
+                        }
                     selected = await source_selector(
                         recent,
                         self._settings.candidate_batch,
                         needed,
                         self._source,
+                        **options,
                     )
                 else:
                     album_selector = getattr(self._selector, "select_assets_from", None)
