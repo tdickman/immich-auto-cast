@@ -272,6 +272,31 @@ async def test_pair_only_when_both_portraits_are_available(shape: tuple[int, int
             assert image.getpixel((640, 360))[0] > 250
 
 
+async def test_paired_portraits_show_each_photos_date() -> None:
+    companion = UUID(int=9)
+    dates = {ASSET_ID: "July 17, 2026", companion: "March 3, 2020"}
+
+    class PairSource(Source):
+        async def fetch_preview(self, asset_id: UUID, max_bytes: int | None = None) -> Preview:
+            return self.preview
+
+        async def fetch_metadata(self, asset_id: UUID) -> tuple[None, str]:
+            return None, dates[asset_id]
+
+    source = PairSource(Preview(image_bytes((10, 20)), "image/png"))
+    relay = ImageRelay(settings(), source)
+    options = Presentation(pair_portraits=True, photo_fit="fill")
+    await relay.mint(ASSET_ID, presentation=options, companions=(companion,))
+    frame = next(iter(relay._tokens.values())).preview
+    with Image.open(io.BytesIO(frame.body)) as image:
+        for x, asset_id in ((0, ASSET_ID), (640, companion)):
+            single = _normalize_preview(source.preview, date=dates[asset_id], presentation=options)
+            with Image.open(io.BytesIO(single.body)) as expected:
+                # Exclude the join where JPEG chroma sampling blends adjacent panels.
+                caption = image.crop((x + 320, 560, x + 624, 720))
+                assert caption.tobytes() == expected.crop((960, 560, 1264, 720)).tobytes()
+
+
 async def test_portrait_lookahead_skips_invalid_and_landscape_and_reuses_preload() -> None:
     unavailable, landscape, broken, match, later = (UUID(int=i) for i in range(1, 6))
     fetched = []

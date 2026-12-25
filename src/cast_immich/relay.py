@@ -293,6 +293,23 @@ class ImageRelay:
             self._previews.popitem(last=False)
         return preview
 
+    async def _photo_metadata(
+        self, asset_id: UUID, presentation: Presentation
+    ) -> tuple[str | None, str | None]:
+        if not (presentation.show_location or presentation.show_date):
+            return None, None
+        fetch_metadata = getattr(self._source, "fetch_metadata", None)
+        try:
+            if fetch_metadata is not None:
+                location, date = await fetch_metadata(asset_id)
+                return location, date
+            fetch_location = getattr(self._source, "fetch_location", None)
+            if presentation.show_location and fetch_location is not None:
+                return await fetch_location(asset_id), None
+        except Exception:
+            logger.warning("asset_metadata_fetch_failed")
+        return None, None
+
     async def _fetch_preview(
         self,
         asset_id: UUID,
@@ -305,23 +322,8 @@ class ImageRelay:
             preview = await self._source.fetch_preview(asset_id, self._settings.max_response_bytes)
             if preview.content_type not in ALLOWED_IMAGE_TYPES:
                 raise AssetUnavailable("asset preview is not a supported image type")
-            location: str | None = None
-            date: str | None = None
-            fetch_metadata = getattr(self._source, "fetch_metadata", None)
-            if fetch_metadata is not None and (
-                presentation.show_location or presentation.show_date
-            ):
-                try:
-                    location, date = await fetch_metadata(asset_id)
-                except Exception:
-                    logger.warning("asset_metadata_fetch_failed")
-            elif presentation.show_location:
-                fetch_location = getattr(self._source, "fetch_location", None)
-                if fetch_location is not None:
-                    try:
-                        location = await fetch_location(asset_id)
-                    except Exception:
-                        logger.warning("asset_location_fetch_failed")
+            location, date = await self._photo_metadata(asset_id, presentation)
+            right_metadata: tuple[str | None, str | None] = (None, None)
             right = None
             companion = None
             if (
@@ -346,6 +348,7 @@ class ImageRelay:
                                 continue
                             if right is not None:
                                 companion = candidate
+                                right_metadata = await self._photo_metadata(candidate, presentation)
                                 break
                 except TimeoutError:
                     logger.debug("portrait_lookahead_timed_out")
@@ -373,6 +376,7 @@ class ImageRelay:
                 presentation,
                 right,
                 companion,
+                right_metadata,
             )
 
     def _web_qr(self, size: float, quiet_zone: int, url: str | None) -> Image.Image | None:
@@ -574,6 +578,7 @@ def _normalize_preview(
     presentation: Presentation = DEFAULT_PRESENTATION,
     right: _Panel | None = None,
     companion: UUID | None = None,
+    right_metadata: tuple[str | None, str | None] = (None, None),
 ) -> Preview:
     size = presentation.dimensions
     half = (size[0] // 2, size[1])
@@ -581,18 +586,26 @@ def _normalize_preview(
         left = _panel(preview, half if right else size, presentation.photo_fit)
         image = _compose_panels(size, (left, right) if right else (left,))
         position = presentation.caption_position
+        edge, side = position.split("-")
         if web_qr is not None and qr_placement is not None:
-            if position == qr_placement.position:
-                edge, side = position.split("-")
+            if position == qr_placement.position or (
+                right and qr_placement.position.startswith(edge)
+            ):
                 position = ("top-" if edge == "bottom" else "bottom-") + side
-        _draw_metadata(
-            image,
-            location if presentation.show_location else None,
-            date if presentation.show_date else None,
-            device_time,
-            position,
-            presentation.caption_size,
-        )
+        captions = [(location, date)]
+        if right:
+            captions.append(right_metadata)
+        clock_panel = 1 if right and side == "right" else 0
+        for index, (place, taken) in enumerate(captions):
+            _draw_metadata(
+                image,
+                place if presentation.show_location else None,
+                taken if presentation.show_date else None,
+                device_time if index == clock_panel else None,
+                position,
+                presentation.caption_size,
+                panel=index if right else None,
+            )
         if web_qr is not None and qr_placement is not None:
             _draw_web_qr(image, web_qr, qr_placement, presentation.web_qr_caption)
         output = io.BytesIO()
@@ -630,6 +643,8 @@ def _draw_metadata(
     device_time: str | None = None,
     position: str = "bottom-right",
     size: str = "medium",
+    *,
+    panel: int | None = None,
 ) -> None:
     scale = image.height / 720 * {"small": 0.8, "medium": 1, "large": 1.3}[size]
     margin = image.height // 18
@@ -658,11 +673,13 @@ def _draw_metadata(
         return
 
     # Feather the corner locally so bright areas stay legible without a visible box.
-    w = min(image.width, width + margin + round(190 * scale))
+    panel_width = image.width if panel is None else image.width // 2
+    w = min(panel_width, width + margin + round(190 * scale))
     h = height + margin + round(150 * scale)
     left = position.endswith("left")
     top = position.startswith("top")
-    origin = (0 if left else image.width - w, 0 if top else image.height - h)
+    x_start = (panel or 0) * panel_width
+    origin = (x_start if left else x_start + panel_width - w, 0 if top else image.height - h)
     bounds = (*origin, origin[0] + w, origin[1] + h)
     corner = image.crop(bounds)
     shade = Image.radial_gradient("L").crop((0, 0, 128, 128))
