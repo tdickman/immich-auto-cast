@@ -9,7 +9,7 @@ import re
 import tempfile
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Never
@@ -68,6 +68,48 @@ class RelaySettings:
 
 
 @dataclass(frozen=True, slots=True)
+class Presentation:
+    resolution: str = "720p"
+    photo_fit: str = "fit"
+    pair_portraits: bool = False
+    show_location: bool = True
+    show_date: bool = True
+    caption_size: str = "medium"
+    caption_position: str = "bottom-right"
+    web_qr_caption: bool = False
+    web_qr_every: int = 1
+
+    @property
+    def dimensions(self) -> tuple[int, int]:
+        return {"720p": (1280, 720), "1080p": (1920, 1080), "4k": (3840, 2160)}[self.resolution]
+
+    @classmethod
+    def parse(cls, output: Mapping[str, Any], section: str) -> Presentation:
+        values = asdict(cls())
+        choices = {
+            "resolution": ("720p", "1080p", "4k"),
+            "photo_fit": ("fit", "fill", "blur"),
+            "caption_size": ("small", "medium", "large"),
+            "caption_position": ("bottom-right", "bottom-left", "top-right", "top-left"),
+        }
+        for key, default in values.items():
+            value = output.get(key, default)
+            if key in choices:
+                if value not in choices[key]:
+                    _fail(f"{section}.{key} must be one of {', '.join(choices[key])}")
+            elif key == "web_qr_every":
+                if type(value) is not int or not 1 <= value <= 100:
+                    _fail(f"{section}.{key} must be an integer from 1 to 100")
+            else:
+                value = _boolean(value, f"{section}.{key}")
+            values[key] = value
+        return cls(**values)
+
+
+DEFAULT_PRESENTATION = Presentation()
+
+
+@dataclass(frozen=True, slots=True)
 class RotationSettings:
     interval: float
     idle_debounce: float
@@ -86,6 +128,7 @@ class RotationSettings:
     web_qr_lossless: bool = False
     web_qr_quiet_zone: int = 4
     show_device_time: bool = False
+    presentation: Presentation = DEFAULT_PRESENTATION
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +201,8 @@ def default_form_values() -> dict[str, Any]:
                 "uuid": "",
                 "discovery_timeout": 10,
                 "load_timeout": 15,
-                "interval": 60,
+                "interval": 20,
+                **asdict(DEFAULT_PRESENTATION),
                 "idle_debounce": 3,
                 "cooldown": 15,
                 "recent_history": 25,
@@ -449,6 +493,7 @@ def _parse_candidate(
                     _boolean(output.get("web_qr_lossless", False), f"{section}.web_qr_lossless"),
                     web_qr_quiet_zone,
                     _boolean(output.get("show_device_time", False), f"{section}.show_device_time"),
+                    Presentation.parse(output, section),
                 ),
                 _boolean(output.get("guest_controls", True), f"{section}.guest_controls"),
                 _boolean(output.get("guest_history", True), f"{section}.guest_history"),
@@ -540,6 +585,7 @@ def _form_values(settings: Settings, path: Path) -> dict[str, Any]:
                 "web_qr_lossless": output.rotation.web_qr_lossless,
                 "web_qr_quiet_zone": output.rotation.web_qr_quiet_zone,
                 "show_device_time": output.rotation.show_device_time,
+                **asdict(output.rotation.presentation),
             }
             for output in settings.outputs
         ],
@@ -637,6 +683,7 @@ def _serialize_configuration(
         "web_qr_lossless",
         "web_qr_quiet_zone",
         "show_device_time",
+        *asdict(DEFAULT_PRESENTATION),
     )
     for output in values["outputs"]:
         lines.append("[[outputs]]")

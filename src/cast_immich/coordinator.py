@@ -18,7 +18,7 @@ from .cast import (
     MediaStatus,
     ReceiverStatus,
 )
-from .config import RotationSettings
+from .config import DEFAULT_PRESENTATION, Presentation, RotationSettings
 from .history import DisplayRecord, HistoryState
 from .immich import (
     Asset,
@@ -94,6 +94,8 @@ class Relay(Protocol):
         web_qr_lossless: bool = False,
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
+        presentation: Presentation = DEFAULT_PRESENTATION,
+        companion: UUID | None = None,
     ) -> None: ...
 
     async def mint_media(
@@ -110,6 +112,8 @@ class Relay(Protocol):
         web_qr_lossless: bool = False,
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
+        presentation: Presentation = DEFAULT_PRESENTATION,
+        companion: UUID | None = None,
     ) -> tuple[str, str]: ...
 
     def confirm(self, url: str) -> None: ...
@@ -284,6 +288,7 @@ class Coordinator:
         self._generation = 0
         self._receiver: tuple[ReceiverStatus, float] | None = None
         self._media: tuple[MediaStatus, float] | None = None
+        self._confirmed_frames = 0
         self._recent: deque[UUID] = deque(maxlen=settings.recent_history)
         self._upcoming: deque[Asset] = deque(maxlen=10)
         self._source = PhotoSource()
@@ -737,6 +742,9 @@ class Coordinator:
                 if owned != self._expected:
                     return
                 self._cancel_timer()
+                self._confirmed_frames += 1
+                if paired := self._companion_for(owned[1]):
+                    self._recent.append(paired)
                 self._recent.append(owned[2])
                 self._failure_count = 0
                 previous_url = self._confirmed_url
@@ -968,7 +976,10 @@ class Coordinator:
             while candidates:
                 asset = candidates.pop(0)
                 try:
-                    url, content_type = await self._mint(asset)
+                    companion = candidates[0] if candidates and mode != "next" else None
+                    url, content_type = await self._mint(asset, companion)
+                    if companion and self._companion_for(url) == companion.id:
+                        candidates.pop(0)
                 except AssetUnavailable:
                     candidates = [candidate for candidate in candidates if candidate.id != asset.id]
                     discard = getattr(self._selector, "discard_asset", None)
@@ -1019,31 +1030,50 @@ class Coordinator:
             if self._preload is not None:
                 self._preload.cancel()
             self._preload = asyncio.create_task(
-                self._preload_next(self._upcoming[0]), name="immich-next-media-preload"
+                self._preload_next(
+                    self._upcoming[0], self._upcoming[1] if len(self._upcoming) > 1 else None
+                ),
+                name="immich-next-media-preload",
             )
         self._prepared = event
         await self._request_refresh("next_load" if event.mode == "next" else "load")
 
-    async def _preload_next(self, asset: Asset) -> None:
+    def _companion_for(self, url: str) -> UUID | None:
+        lookup = getattr(self._relay, "companion_for", None)
+        return lookup(url) if lookup else None
+
+    def _frame_options(
+        self, companion: Asset | None, *, preload: bool = False
+    ) -> dict[str, object]:
+        settings = self._settings
+        presentation = settings.presentation
+        options: dict[str, object] = {}
+        if presentation != DEFAULT_PRESENTATION:
+            options["presentation"] = presentation
+        if presentation.pair_portraits and companion and companion.media_type is MediaType.IMAGE:
+            options["companion"] = companion.id
+        frame = self._confirmed_frames + int(preload)
+        show_qr = settings.show_web_qr and frame % presentation.web_qr_every == 0
+        if show_qr or settings.show_device_time:
+            options.update(
+                room=self._output_id or "default",
+                show_web_qr=show_qr,
+                web_qr_size=settings.web_qr_size,
+                web_qr_position=settings.web_qr_position,
+                web_qr_inset_x=settings.web_qr_inset_x,
+                web_qr_inset_y=settings.web_qr_inset_y,
+                web_qr_opacity=settings.web_qr_opacity,
+                web_qr_lossless=settings.web_qr_lossless,
+                web_qr_quiet_zone=settings.web_qr_quiet_zone,
+                show_device_time=settings.show_device_time,
+            )
+        return options
+
+    async def _preload_next(self, asset: Asset, companion: Asset | None = None) -> None:
         try:
             preload_media = getattr(self._relay, "preload_media", None)
             if preload_media is not None:
-                if self._settings.show_web_qr or self._settings.show_device_time:
-                    await preload_media(
-                        asset,
-                        room=self._output_id or "default",
-                        show_web_qr=self._settings.show_web_qr,
-                        web_qr_size=self._settings.web_qr_size,
-                        web_qr_position=self._settings.web_qr_position,
-                        web_qr_inset_x=self._settings.web_qr_inset_x,
-                        web_qr_inset_y=self._settings.web_qr_inset_y,
-                        web_qr_opacity=self._settings.web_qr_opacity,
-                        web_qr_lossless=self._settings.web_qr_lossless,
-                        web_qr_quiet_zone=self._settings.web_qr_quiet_zone,
-                        show_device_time=self._settings.show_device_time,
-                    )
-                else:
-                    await preload_media(asset)
+                await preload_media(asset, **self._frame_options(companion, preload=True))
             elif asset.media_type is MediaType.IMAGE:
                 await self._relay.preload(asset.id)
         except (asyncio.CancelledError, Exception) as error:
@@ -1051,25 +1081,10 @@ class Coordinator:
                 raise
             logger.warning("next_image_preload_failed")
 
-    async def _mint(self, asset: Asset) -> tuple[str, str]:
+    async def _mint(self, asset: Asset, companion: Asset | None = None) -> tuple[str, str]:
         mint_media = getattr(self._relay, "mint_media", None)
         if mint_media is not None:
-            if self._settings.show_web_qr or self._settings.show_device_time:
-                url, content_type = await mint_media(
-                    asset,
-                    room=self._output_id or "default",
-                    show_web_qr=self._settings.show_web_qr,
-                    web_qr_size=self._settings.web_qr_size,
-                    web_qr_position=self._settings.web_qr_position,
-                    web_qr_inset_x=self._settings.web_qr_inset_x,
-                    web_qr_inset_y=self._settings.web_qr_inset_y,
-                    web_qr_opacity=self._settings.web_qr_opacity,
-                    web_qr_lossless=self._settings.web_qr_lossless,
-                    web_qr_quiet_zone=self._settings.web_qr_quiet_zone,
-                    show_device_time=self._settings.show_device_time,
-                )
-            else:
-                url, content_type = await mint_media(asset)
+            url, content_type = await mint_media(asset, **self._frame_options(companion))
             return str(url), str(content_type)
         return await self._relay.mint(asset.id)
 

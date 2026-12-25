@@ -613,6 +613,7 @@ function setReceiverOptions(select, selectedUuid) {
 }
 
 const outputNumberFields = new Set([
+  "web_qr_every",
   "discovery_timeout", "load_timeout", "interval", "idle_debounce", "cooldown",
   "recent_history", "candidate_batch", "autocast_delay",
   "video_max_duration", "web_qr_size", "web_qr_inset_x", "web_qr_inset_y", "web_qr_opacity", "web_qr_quiet_zone",
@@ -625,14 +626,19 @@ function outputField(labelText, field, value, options = {}) {
   if (field === "uuid") {
     control = document.createElement("select");
     setReceiverOptions(control, value);
-  } else if (field === "web_qr_position") {
+  } else if (options.choices) {
+    control = document.createElement("select");
+    for (const [key, text] of Object.entries(options.choices)) control.add(new Option(text, key));
+    control.value = value;
+  } else if (field === "web_qr_position" || field === "caption_position") {
     control = document.createElement("select");
     for (const [label, position] of [
       ["Bottom left", "bottom-left"], ["Bottom right", "bottom-right"],
       ["Top left", "top-left"], ["Top right", "top-right"],
     ]) control.add(new Option(label, position));
     control.value = value || "bottom-left";
-  } else if (["video_muted", "guest_controls", "guest_history", "guest_details", "show_web_qr", "web_qr_lossless", "show_device_time"].includes(field)) {
+  } else if (["video_muted", "guest_controls", "guest_history", "guest_details", "show_web_qr", "web_qr_lossless", "show_device_time",
+              "pair_portraits", "show_location", "show_date", "web_qr_caption"].includes(field)) {
     control = document.createElement("input");
     control.type = "checkbox";
     control.checked = value ?? field === "video_muted";
@@ -671,6 +677,31 @@ function makeOutputSettingsRow(output) {
     outputField("Stable ID", "id", output.id), outputField("Display name", "name", output.name),
     outputField("Chromecast device", "uuid", output.uuid), outputField("Seconds per photo", "interval", output.interval),
   );
+  const presentation = document.createElement("fieldset");
+  const photoLegend = document.createElement("legend");
+  photoLegend.textContent = "Photo presentation";
+  const photoFields = document.createElement("div");
+  photoFields.className = "output-fields advanced-output-fields";
+  photoFields.append(
+    outputField("Render resolution", "resolution", output.resolution ?? "720p", {
+      choices: { "720p": "720p · 1280 × 720", "1080p": "1080p · 1920 × 1080", "4k": "4K · 3840 × 2160" },
+    }),
+    outputField("Photo layout", "photo_fit", output.photo_fit ?? "fit", {
+      choices: { fit: "Fit · black borders", blur: "Fit · blurred background", fill: "Fill · crop to screen" },
+    }),
+    outputField("Pair consecutive portraits", "pair_portraits", output.pair_portraits),
+    outputField("Caption size", "caption_size", output.caption_size ?? "medium", {
+      choices: { small: "Small", medium: "Medium", large: "Large" },
+    }),
+    outputField("Caption corner", "caption_position", output.caption_position ?? "bottom-right"),
+    outputField("Show device time", "show_device_time", output.show_device_time),
+    outputField("Show capture date", "show_date", output.show_date ?? true),
+    outputField("Show location", "show_location", output.show_location ?? true),
+  );
+  const photoHint = document.createElement("p");
+  photoHint.className = "field-hint";
+  photoHint.textContent = "720p is recommended. Cast limits still images to 720p; larger frames use more memory and bandwidth. For pairs, captions and remote controls refer to the left photo.";
+  presentation.append(photoLegend, photoFields, photoHint);
   const advanced = document.createElement("details");
   advanced.className = "output-row-advanced";
   const summary = document.createElement("summary");
@@ -687,7 +718,6 @@ function makeOutputSettingsRow(output) {
     outputField("Automatic playback delay (seconds)", "autocast_delay", output.autocast_delay),
     outputField("Maximum video seconds", "video_max_duration", output.video_max_duration),
     outputField("Mute videos", "video_muted", output.video_muted),
-    outputField("Show device time", "show_device_time", output.show_device_time),
     outputField("QR code size (1-6)", "web_qr_size", output.web_qr_size, { min: "1", max: "6", step: "0.25" }),
     outputField("QR corner", "web_qr_position", output.web_qr_position),
     outputField("Horizontal inset", "web_qr_inset_x", output.web_qr_inset_x, { min: "0", max: "640", step: "1" }),
@@ -763,7 +793,14 @@ function makeOutputSettingsRow(output) {
     } catch { link.textContent = "Save the room with guest QR enabled first."; }
   };
   sharing.append(legend,hint,permissions,albums,invite,link);
-  row.append(heading, basics, sharing, advanced);
+  const qrTiming = document.createElement("div");
+  qrTiming.className = "output-fields advanced-output-fields";
+  qrTiming.append(
+    outputField("Show QR every N frames (1 = always)", "web_qr_every", output.web_qr_every ?? 1, { min: "1", max: "100", step: "1" }),
+    outputField("Add “Scan to control the slideshow”", "web_qr_caption", output.web_qr_caption),
+  );
+  permissions.after(qrTiming);
+  row.append(heading, basics, presentation, sharing, advanced);
   return row;
 }
 
@@ -791,7 +828,16 @@ function outputFromTemplate(template, { id, name, uuid }) {
     id, name, uuid,
     discovery_timeout: template.discovery_timeout ?? 10,
     load_timeout: template.load_timeout ?? 15,
-    interval: template.interval ?? 60,
+    interval: template.interval ?? 20,
+    resolution: template.resolution,
+    photo_fit: template.photo_fit,
+    pair_portraits: template.pair_portraits,
+    caption_size: template.caption_size,
+    caption_position: template.caption_position,
+    show_location: template.show_location,
+    show_date: template.show_date,
+    web_qr_every: template.web_qr_every,
+    web_qr_caption: template.web_qr_caption,
     idle_debounce: template.idle_debounce ?? 3,
     cooldown: template.cooldown ?? 15,
     recent_history: template.recent_history ?? 25,

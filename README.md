@@ -69,7 +69,7 @@ Keep the management port on a trusted LAN. The built-in server uses plain HTTP. 
 **Upgrading from administrator QR codes:** replace `web-password` with a new random value and restart the service if anyone scanned an old QR code. This invalidates existing administrator cookies and links. Wait for a new photo before sharing the TV code.
 
 1. Make the dashboard reachable on the trusted Wi-Fi as described above. Set `relay.advertised_host` to the LAN IP address of the service.
-2. In **Settings → Rooms → Guest remote**, enable **Show guest QR code** for a room. Choose permissions, select any shared albums and save. The QR appears on newly rendered photos without a caption.
+2. In **Settings → Rooms → Guest remote**, enable **Show guest QR code** for a room. Choose permissions, select any shared albums and save. You can show the code every few frames and add “Scan to control the slideshow”.
 3. Scan the TV code, or select the room on the admin dashboard. The guest address and room code appear below the room tabs. **Copy guest link** includes the code so visitors can join directly. Codes last an hour from creation and rotate after 30 minutes on the next frame, dashboard refresh or invitation. If a paused photo has an expired code, use the dashboard code or advance the slideshow.
 
 Guest sessions last two hours and are limited to one room. Leaving ends that session; restarting or replacing the service configuration ends all sessions. Guests can see the current photo, plus recent photos by default (including photos shown before they joined). Review the active slideshow and its recent history before sharing. The album list limits guest browsing and album changes; it does not filter the host’s slideshow. Album changes affect the whole room and persist until changed again.
@@ -81,6 +81,21 @@ Tap **Play** beside an album to switch the TV to it. Tap **Browse photos** to lo
 The remote follows the browser language (English, Spanish or French) and colour scheme. Installation depends on browser support and a secure context (HTTPS or localhost). On plain LAN HTTP, bookmark `/g` or use a home-screen shortcut. The remote requires a connection; photos are not cached for offline use.
 
 The first valid configuration atomically creates `installation-id` beside the configuration. Persist this non-secret file across restarts so the service can recognize its own existing Cast session. `state.json` stores pause/autocast settings, selected sources, recent-image exclusion, and at most 10 confirmed display records; keep it beside the configuration and writable by the service.
+
+## Photo presentation
+
+Use **Settings → Rooms → Photo presentation** for each display. The setup form and example configuration start at 20 seconds per photo. Existing room intervals are preserved.
+
+**Which resolution should I choose?** Use `720p` (1280×720) for Chromecast. [Google's Cast media documentation](https://developers.google.com/cast/docs/media#image_formats) specifies a 720p still-image limit. The default receiver does not tell this app the TV's native panel resolution or its effective still-image resolution. The TV's HDMI information screen reports the signal mode, which may already be upscaled. `1080p` (1920×1080) and `4k` (3840×2160) control the generated file size in pixels. They cost extra memory, bandwidth and rendering time, especially with PNG. The app uses Immich previews, so larger frames may also upscale the source.
+
+Each `[[outputs]]` table accepts:
+
+- `resolution`: `720p` (default), `1080p` or `4k`.
+- `photo_fit`: `fit` keeps the whole image with black borders, `blur` fills the borders with a darkened, blurred copy, and `fill` crops from the centre to cover the frame.
+- `pair_portraits`: when enabled, automatic rotation places two consecutive portrait photos side by side. A landscape, missing or unreadable second photo leaves the first photo full-screen. Captions, current-photo controls, history and replay refer to the left photo. Explicit next and seek commands show a single photo.
+- `show_date` and `show_location`: independently toggle the capture date and location (both default to true). `show_device_time` adds the service host's local time at rendering; a paused frame keeps its original time. Guest metadata permissions are separate.
+- `caption_size`: `small`, `medium` or `large`. `caption_position`: `bottom-right` (default), `bottom-left`, `top-right` or `top-left`. When the QR uses the same corner, the captions move to the other end of that side.
+- `web_qr_every`: show the QR on the first frame and every N frames thereafter (1–100, default 1). The count resets on restart or reconfiguration. `web_qr_caption` adds the scan prompt. Both require `show_web_qr`; hiding the code between frames leaves guest access enabled.
 
 ## Configuration
 
@@ -99,7 +114,7 @@ The first valid configuration atomically creates `installation-id` beside the co
 - `outputs.guest_details`: share capture date, city/region and Immich description when available (default `false`).
 - `outputs.guest_albums`: comma-separated album UUIDs, empty by default.
 - `outputs.web_qr_size`: QR module scale from 1 (tiny) through 6 (largest), defaulting to 2 and supporting fractional values such as 1.25 or 1.5.
-- `outputs.web_qr_position`, `outputs.web_qr_inset_x`, and `outputs.web_qr_inset_y`: per-output corner and exact 1280x720 canvas insets.
+- `outputs.web_qr_position`, `outputs.web_qr_inset_x`, and `outputs.web_qr_inset_y`: per-output corner and insets in 1280×720 coordinates. Insets and QR size scale with render resolution.
 - `outputs.web_qr_opacity`: translucent QR surround opacity from 0% through 100%, defaulting to 75%. At 0%, the surround disappears while the QR core remains opaque black-on-white.
 - `outputs.web_qr_lossless`: encode QR-bearing frames as lossless PNG for sharper scanning at the cost of higher bandwidth and memory use. Disabled by default.
 - `outputs.web_qr_quiet_zone`: white border around the QR in module units, from 0 through 8. The QR standard recommends the default of 4; reducing it can make scanning less reliable.

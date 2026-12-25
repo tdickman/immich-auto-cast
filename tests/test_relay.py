@@ -10,9 +10,16 @@ import pytest
 from aiohttp import web
 from PIL import Image, ImageChops
 
-from cast_immich.config import ImmichSettings, RelaySettings
+from cast_immich.config import ImmichSettings, Presentation, RelaySettings
 from cast_immich.immich import Asset, ImmichClient, MediaType, Preview
-from cast_immich.relay import ImageRelay, QrPlacement, _draw_metadata, _draw_web_qr, _make_qr
+from cast_immich.relay import (
+    ImageRelay,
+    QrPlacement,
+    _draw_metadata,
+    _draw_web_qr,
+    _make_qr,
+    _normalize_preview,
+)
 
 ASSET_ID = UUID("12345678-1234-4234-8234-123456789abc")
 
@@ -192,6 +199,71 @@ class Source:
 
 def settings() -> RelaySettings:
     return RelaySettings("127.0.0.1", 8787, "192.168.1.5", 60, 1024, 2)
+
+
+async def test_room_presentations_use_distinct_cached_frames() -> None:
+    source = Source(Preview(image_bytes((10, 20)), "image/png"))
+    relay = ImageRelay(settings(), source)
+    for resolution, style, size, edge in (
+        ("720p", "fit", (1280, 720), 0),
+        ("1080p", "blur", (1920, 1080), 153),
+        ("4k", "fill", (3840, 2160), 255),
+    ):
+        options = Presentation(resolution=resolution, photo_fit=style)
+        await relay.preload_media(Asset(ASSET_ID), presentation=options)
+        await relay.mint_media(Asset(ASSET_ID), presentation=options)
+        frame = next(reversed(relay._tokens.values())).preview
+        with Image.open(io.BytesIO(frame.body)) as image:
+            assert image.size == size
+            assert abs(image.getpixel((5, 5))[0] - edge) < 4
+            assert image.getpixel((image.width // 2, image.height // 2))[0] > 250
+    assert source.calls == 3
+
+
+@pytest.mark.parametrize("shape", [(20, 40), (40, 20), None])
+async def test_pair_only_when_both_portraits_are_available(shape: tuple[int, int] | None) -> None:
+    companion = UUID(int=9)
+
+    class PairSource(Source):
+        async def fetch_preview(self, asset_id: UUID, max_bytes: int | None = None) -> Preview:
+            if asset_id == ASSET_ID:
+                return self.preview
+            assert asset_id == companion
+            if not shape:
+                return Preview(b"unreadable", "image/png")
+            buffer = io.BytesIO()
+            Image.new("RGB", shape, "blue").save(buffer, format="PNG")
+            return Preview(buffer.getvalue(), "image/png")
+
+    relay = ImageRelay(settings(), PairSource(Preview(image_bytes((10, 20)), "image/png")))
+    url, _ = await relay.mint(
+        ASSET_ID, presentation=Presentation(pair_portraits=True), companion=companion
+    )
+    paired = shape == (20, 40)
+    assert relay.companion_for(url) == (companion if paired else None)
+    frame = next(iter(relay._tokens.values())).preview
+    with Image.open(io.BytesIO(frame.body)) as image:
+        if paired:
+            assert image.getpixel((320, 360))[0] > 250
+            assert image.getpixel((960, 360))[2] > 250
+        else:
+            assert image.getpixel((640, 360))[0] > 250
+
+
+def test_caption_visibility_and_qr_collision() -> None:
+    source = Preview(image_bytes(), "image/png")
+    hidden = Presentation(show_location=False, show_date=False)
+    assert _normalize_preview(source, "Home", "Today", presentation=hidden) == _normalize_preview(
+        source
+    )
+    qr = _make_qr("https://example.org/g", 2)
+    placement = QrPlacement(2, "top-left", 36, 36, 75, True, 4)
+    options = Presentation(caption_size="large", caption_position="top-left", web_qr_caption=True)
+    result = _normalize_preview(source, "Home", "Today", qr, placement, "20:30", options)
+    with Image.open(io.BytesIO(result.body)) as image:
+        assert image.crop((0, 0, 300, 250)).getbbox()
+        assert image.crop((0, 500, 300, 720)).getbbox()
+        assert not image.crop((1000, 0, 1280, 720)).getbbox()
 
 
 @pytest.mark.asyncio

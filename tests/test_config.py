@@ -94,6 +94,30 @@ def test_rejects_invalid_web_qr_size(tmp_path: Path, size: int | float) -> None:
         load_settings(path)
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        'resolution = "8k"',
+        'photo_fit = "stretch"',
+        "caption_size = 20",
+        'caption_position = "center"',
+        'show_date = "yes"',
+        "show_location = 1",
+        "web_qr_every = 0",
+        "web_qr_every = true",
+        "web_qr_every = 101",
+        "web_qr_every = 2.5",
+        'pair_portraits = "false"',
+        "web_qr_caption = 1",
+    ],
+)
+def test_rejects_invalid_presentation(tmp_path: Path, entry: str) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(config_text().replace("interval = 30", f"interval = 30\n{entry}"))
+    with pytest.raises(ConfigError, match=entry.split()[0]):
+        load_settings(path)
+
+
 def test_accepts_fractional_web_qr_size(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     path.write_text(config_text().replace("interval = 30", "interval = 30\nweb_qr_size = 1.5"))
@@ -220,6 +244,15 @@ def test_editable_settings_round_trip_every_value_and_mask_key(tmp_path: Path) -
     )
     form["outputs"][0].update(
         interval=45.0,
+        resolution="1080p",
+        photo_fit="blur",
+        pair_portraits=True,
+        caption_position="top-left",
+        caption_size="large",
+        show_location=False,
+        show_date=False,
+        web_qr_every=5,
+        web_qr_caption=True,
         idle_debounce=2.0,
         cooldown=12.0,
         recent_history=17,
@@ -245,6 +278,18 @@ def test_editable_settings_round_trip_every_value_and_mask_key(tmp_path: Path) -
 
     assert saved.revision == reloaded.revision == 1
     assert reloaded.settings == saved.settings
+    for key in (
+        "resolution",
+        "photo_fit",
+        "pair_portraits",
+        "caption_position",
+        "caption_size",
+        "show_location",
+        "show_date",
+        "web_qr_every",
+        "web_qr_caption",
+    ):
+        assert reloaded.form_values["outputs"][0][key] == form["outputs"][0][key]
     assert reloaded.settings.immich.url == "https://new.example"
     assert reloaded.settings.immich.api_key == "new-origin-secret"
     assert reloaded.settings.service.log_level == "DEBUG"

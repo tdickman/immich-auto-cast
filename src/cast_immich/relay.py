@@ -16,9 +16,9 @@ from uuid import UUID
 import aiohttp
 import qrcode  # type: ignore[import-untyped]
 from aiohttp import web
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageStat, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
-from .config import RelaySettings
+from .config import DEFAULT_PRESENTATION, Presentation, RelaySettings
 from .immich import Asset, AssetUnavailable, MediaType, Preview
 
 logger = logging.getLogger(__name__)
@@ -36,7 +36,6 @@ SAFE_HEADERS = {
     "Cache-Control": "private, max-age=60",
     "X-Content-Type-Options": "nosniff",
 }
-MAX_CAST_SIZE = (1280, 720)
 MAX_IMAGE_PIXELS = 40_000_000
 PREVIEW_CACHE_SIZE = 3
 
@@ -77,6 +76,14 @@ class QrPlacement:
 DEFAULT_QR_PLACEMENT = QrPlacement(2, "bottom-left", 36, 36, 75, False, 4)
 
 
+type FrameKey = tuple[UUID, QrPlacement | None, str | None, Presentation, UUID | None]
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedFrame(Preview):
+    companion: UUID | None = None
+
+
 class ImageRelay:
     def __init__(
         self,
@@ -92,12 +99,8 @@ class ImageRelay:
         self._clock = clock
         self._max_tokens = max_tokens
         self._tokens: OrderedDict[str, Capability] = OrderedDict()
-        self._previews: OrderedDict[tuple[UUID, QrPlacement | None, str | None], Preview] = (
-            OrderedDict()
-        )
-        self._preview_tasks: dict[
-            tuple[UUID, QrPlacement | None, str | None], asyncio.Task[Preview]
-        ] = {}
+        self._previews: OrderedDict[FrameKey, Preview] = OrderedDict()
+        self._preview_tasks: dict[FrameKey, asyncio.Task[Preview]] = {}
         self._dashboard_url = dashboard_url
         self._web_qrs: dict[tuple[float, int, str], Image.Image] = {}
         self._semaphore = asyncio.Semaphore(settings.max_concurrent)
@@ -119,6 +122,12 @@ class ImageRelay:
         target._purge()
         target._tokens.update(self._tokens)
         target._trim_tokens()
+
+    def companion_for(self, url: str) -> UUID | None:
+        capability = self._tokens.get(self._token_from_url(url))
+        if capability and isinstance(capability.preview, RenderedFrame):
+            return capability.preview.companion
+        return None
 
     def confirm(self, url: str) -> None:
         token = self._token_from_url(url)
@@ -148,6 +157,8 @@ class ImageRelay:
         web_qr_lossless: bool = False,
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
+        presentation: Presentation = DEFAULT_PRESENTATION,
+        companion: UUID | None = None,
     ) -> None:
         """Fetch and normalize an image before the receiver needs it."""
         if isinstance(asset, Asset) and asset.media_type is MediaType.VIDEO:
@@ -164,36 +175,11 @@ class ImageRelay:
             web_qr_lossless=web_qr_lossless,
             web_qr_quiet_zone=web_qr_quiet_zone,
             show_device_time=show_device_time,
+            presentation=presentation,
+            companion=companion,
         )
 
-    async def preload_media(
-        self,
-        asset: Asset,
-        *,
-        room: str = "default",
-        show_web_qr: bool = False,
-        web_qr_size: float = 2,
-        web_qr_position: str = "bottom-left",
-        web_qr_inset_x: int = 36,
-        web_qr_inset_y: int = 36,
-        web_qr_opacity: int = 75,
-        web_qr_lossless: bool = False,
-        web_qr_quiet_zone: int = 4,
-        show_device_time: bool = False,
-    ) -> None:
-        await self.preload(
-            asset,
-            room=room,
-            show_web_qr=show_web_qr,
-            web_qr_size=web_qr_size,
-            web_qr_position=web_qr_position,
-            web_qr_inset_x=web_qr_inset_x,
-            web_qr_inset_y=web_qr_inset_y,
-            web_qr_opacity=web_qr_opacity,
-            web_qr_lossless=web_qr_lossless,
-            web_qr_quiet_zone=web_qr_quiet_zone,
-            show_device_time=show_device_time,
-        )
+    preload_media = preload
 
     async def mint(
         self,
@@ -209,6 +195,8 @@ class ImageRelay:
         web_qr_lossless: bool = False,
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
+        presentation: Presentation = DEFAULT_PRESENTATION,
+        companion: UUID | None = None,
     ) -> tuple[str, str]:
         if self._closed:
             raise AssetUnavailable("media relay is closed")
@@ -227,6 +215,8 @@ class ImageRelay:
                 web_qr_lossless=web_qr_lossless,
                 web_qr_quiet_zone=web_qr_quiet_zone,
                 show_device_time=show_device_time,
+                presentation=presentation,
+                companion=companion,
             )
             if media.media_type is MediaType.IMAGE
             else None
@@ -245,34 +235,7 @@ class ImageRelay:
         content_type = "video/mp4" if preview is None else preview.content_type
         return f"{self._settings.advertised_base_url}/{path}/{token}", content_type
 
-    async def mint_media(
-        self,
-        asset: Asset,
-        *,
-        room: str = "default",
-        show_web_qr: bool = False,
-        web_qr_size: float = 2,
-        web_qr_position: str = "bottom-left",
-        web_qr_inset_x: int = 36,
-        web_qr_inset_y: int = 36,
-        web_qr_opacity: int = 75,
-        web_qr_lossless: bool = False,
-        web_qr_quiet_zone: int = 4,
-        show_device_time: bool = False,
-    ) -> tuple[str, str]:
-        return await self.mint(
-            asset,
-            room=room,
-            show_web_qr=show_web_qr,
-            web_qr_size=web_qr_size,
-            web_qr_position=web_qr_position,
-            web_qr_inset_x=web_qr_inset_x,
-            web_qr_inset_y=web_qr_inset_y,
-            web_qr_opacity=web_qr_opacity,
-            web_qr_lossless=web_qr_lossless,
-            web_qr_quiet_zone=web_qr_quiet_zone,
-            show_device_time=show_device_time,
-        )
+    mint_media = mint
 
     async def _get_preview(
         self,
@@ -288,6 +251,8 @@ class ImageRelay:
         web_qr_lossless: bool = False,
         web_qr_quiet_zone: int = 4,
         show_device_time: bool = False,
+        presentation: Presentation = DEFAULT_PRESENTATION,
+        companion: UUID | None = None,
     ) -> Preview:
         if self._closed:
             raise AssetUnavailable("image relay is closed")
@@ -306,16 +271,14 @@ class ImageRelay:
             else None
         )
         device_time = datetime.now().astimezone().strftime("%H:%M") if show_device_time else None
-        key = (asset_id, placement, device_time)
+        key: FrameKey = (asset_id, placement, device_time, presentation, companion)
         preview = self._previews.get(key)
         if preview is not None:
             self._previews.move_to_end(key)
             return preview
         task = self._preview_tasks.get(key)
         if task is None:
-            task = asyncio.create_task(
-                self._fetch_preview(asset_id, placement, device_time), name="image-preview-fetch"
-            )
+            task = asyncio.create_task(self._fetch_preview(*key), name="image-preview-fetch")
             self._preview_tasks[key] = task
             self._active_mints.add(task)
         try:
@@ -331,7 +294,12 @@ class ImageRelay:
         return preview
 
     async def _fetch_preview(
-        self, asset_id: UUID, placement: QrPlacement | None, device_time: str | None
+        self,
+        asset_id: UUID,
+        placement: QrPlacement | None,
+        device_time: str | None,
+        presentation: Presentation,
+        companion: UUID | None,
     ) -> Preview:
         async with self._semaphore:
             preview = await self._source.fetch_preview(asset_id, self._settings.max_response_bytes)
@@ -340,25 +308,57 @@ class ImageRelay:
             location: str | None = None
             date: str | None = None
             fetch_metadata = getattr(self._source, "fetch_metadata", None)
-            if fetch_metadata is not None:
+            if fetch_metadata is not None and (
+                presentation.show_location or presentation.show_date
+            ):
                 try:
                     location, date = await fetch_metadata(asset_id)
                 except Exception:
                     logger.warning("asset_metadata_fetch_failed")
-            else:
+            elif presentation.show_location:
                 fetch_location = getattr(self._source, "fetch_location", None)
                 if fetch_location is not None:
                     try:
                         location = await fetch_location(asset_id)
                     except Exception:
                         logger.warning("asset_location_fetch_failed")
+            second = None
+            if (
+                presentation.pair_portraits
+                and companion
+                and companion != asset_id
+                and await asyncio.to_thread(_portrait, preview)
+            ):
+                try:
+                    second = await self._source.fetch_preview(
+                        companion, self._settings.max_response_bytes
+                    )
+                except Exception:
+                    logger.warning("companion_preview_unavailable")
+            if placement:
+                scale = presentation.dimensions[1] / 720
+                placement = replace(
+                    placement,
+                    size=placement.size * scale,
+                    inset_x=round(placement.inset_x * scale),
+                    inset_y=round(placement.inset_y * scale),
+                )
             qr = (
                 self._web_qr(placement.size, placement.quiet_zone, placement.url)
                 if placement is not None
                 else None
             )
             return await asyncio.to_thread(
-                _normalize_preview, preview, location, date, qr, placement, device_time
+                _normalize_preview,
+                preview,
+                location,
+                date,
+                qr,
+                placement,
+                device_time,
+                presentation,
+                second,
+                companion,
             )
 
     def _web_qr(self, size: float, quiet_zone: int, url: str | None) -> Image.Image | None:
@@ -367,7 +367,7 @@ class ImageRelay:
         key = (size, quiet_zone, url)
         qr = self._web_qrs.get(key)
         if qr is None:
-            if len(self._web_qrs) >= 64:
+            if len(self._web_qrs) >= 8:
                 self._web_qrs.clear()
             qr = _make_qr(url, size, quiet_zone)
             self._web_qrs[key] = qr
@@ -484,6 +484,42 @@ class ImageRelay:
         return ""
 
 
+def _portrait(preview: Preview) -> bool:
+    try:
+        with Image.open(io.BytesIO(preview.body)) as source:
+            width, height = source.size
+            if width * height > MAX_IMAGE_PIXELS:
+                return False
+            if source.getexif().get(274) in (5, 6, 7, 8):
+                width, height = height, width
+            return height > width
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+
+
+def _panel(preview: Preview, size: tuple[int, int], style: str) -> Image.Image:
+    with Image.open(io.BytesIO(preview.body)) as source:
+        if source.width * source.height > MAX_IMAGE_PIXELS:
+            raise AssetUnavailable("asset preview dimensions exceed the safety limit")
+        image = ImageOps.exif_transpose(source)
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        if style == "fill":
+            return ImageOps.fit(image, size, Image.Resampling.LANCZOS)
+        # Blur a small copy to keep large frames inexpensive on the Pi.
+        if style == "blur":
+            small = ImageOps.fit(image, (size[0] // 8, size[1] // 8))
+            background = small.filter(ImageFilter.GaussianBlur(size[1] / 200))
+            canvas = background.point(lambda x: x * 0.6).resize(size)
+        else:
+            canvas = Image.new("RGB", size, "black")
+        scale = min(size[0] / image.width, size[1] / image.height)
+        fitted = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+        photo = image.resize(fitted, Image.Resampling.LANCZOS)
+        canvas.paste(photo, ((size[0] - photo.width) // 2, (size[1] - photo.height) // 2))
+        return canvas
+
+
 def _normalize_preview(
     preview: Preview,
     location: str | None = None,
@@ -491,38 +527,49 @@ def _normalize_preview(
     web_qr: Image.Image | None = None,
     qr_placement: QrPlacement | None = None,
     device_time: str | None = None,
+    presentation: Presentation = DEFAULT_PRESENTATION,
+    second: Preview | None = None,
+    companion: UUID | None = None,
 ) -> Preview:
+    size = presentation.dimensions
+    half = (size[0] // 2, size[1])
+    right = None
+    if second and second.content_type in ALLOWED_IMAGE_TYPES and _portrait(second):
+        try:
+            right = _panel(second, half, presentation.photo_fit)
+        except (OSError, ValueError, AssetUnavailable, Image.DecompressionBombError):
+            logger.warning("companion_render_failed")
     try:
-        with Image.open(io.BytesIO(preview.body)) as source:
-            if source.width * source.height > MAX_IMAGE_PIXELS:
-                raise AssetUnavailable("asset preview dimensions exceed the safety limit")
-            image = ImageOps.exif_transpose(source)
-            if image.mode != "RGB":
-                image = image.convert("RGB")
-            scale = min(MAX_CAST_SIZE[0] / image.width, MAX_CAST_SIZE[1] / image.height)
-            size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
-            if image.size != size:
-                image = image.resize(size, Image.Resampling.LANCZOS)
-            canvas = Image.new("RGB", MAX_CAST_SIZE, "black")
-            canvas.paste(
-                image,
-                ((canvas.width - image.width) // 2, (canvas.height - image.height) // 2),
-            )
-            image = canvas
-            if location or date or device_time:
-                _draw_metadata(image, location, date, device_time)
-            if web_qr is not None and qr_placement is not None:
-                _draw_web_qr(image, web_qr, qr_placement)
-            output = io.BytesIO()
-            if qr_placement is not None and qr_placement.lossless:
-                image.save(output, format="PNG", optimize=True)
-                content_type = "image/png"
-            else:
-                image.save(output, format="JPEG", quality=90, optimize=True)
-                content_type = "image/jpeg"
-    except (OSError, UnidentifiedImageError):
+        if right is None:
+            image = _panel(preview, size, presentation.photo_fit)
+        else:
+            image = Image.new("RGB", size)
+            image.paste(_panel(preview, half, presentation.photo_fit), (0, 0))
+            image.paste(right, (half[0], 0))
+        position = presentation.caption_position
+        if web_qr is not None and qr_placement is not None:
+            if position == qr_placement.position:
+                edge, side = position.split("-")
+                position = ("top-" if edge == "bottom" else "bottom-") + side
+            _draw_web_qr(image, web_qr, qr_placement, presentation.web_qr_caption)
+        _draw_metadata(
+            image,
+            location if presentation.show_location else None,
+            date if presentation.show_date else None,
+            device_time,
+            position,
+            presentation.caption_size,
+        )
+        output = io.BytesIO()
+        if qr_placement is not None and qr_placement.lossless:
+            image.save(output, format="PNG", optimize=True)
+            content_type = "image/png"
+        else:
+            image.save(output, format="JPEG", quality=90, optimize=True)
+            content_type = "image/jpeg"
+    except (OSError, ValueError, Image.DecompressionBombError):
         raise AssetUnavailable("asset preview is not a valid image") from None
-    return Preview(output.getvalue(), content_type)
+    return RenderedFrame(output.getvalue(), content_type, companion if right else None)
 
 
 def _draw_metadata(
@@ -530,55 +577,62 @@ def _draw_metadata(
     location: str | None,
     date: str | None,
     device_time: str | None = None,
+    position: str = "bottom-right",
+    size: str = "medium",
 ) -> None:
-    labels = [value.strip()[:120] for value in (location, date) if value and value.strip()]
-    time_label = device_time.strip()[:40] if device_time and device_time.strip() else None
-    if not labels and time_label is None:
+    labels = [
+        " ".join(value.split())[:120] for value in (location, date) if value and value.strip()
+    ]
+    if not labels and not device_time:
         return
     draw = ImageDraw.Draw(image, "RGBA")
-    font = ImageFont.load_default(size=max(12, min(image.size) // 28))
-    time_font = ImageFont.load_default(size=max(15, min(image.size) // 22))
-    padding = max(6, min(image.size) // 80)
-    margin = max(12, min(image.size) // 18)
-    available_width = max(1, image.width - (margin + padding) * 2)
+    factor = {"small": 0.75, "medium": 1, "large": 1.4}[size]
+    font = ImageFont.load_default(size=round(image.height / 28 * factor))
+    time_font = ImageFont.load_default(size=round(image.height / 22 * factor))
+    padding = image.height // 80
+    margin = image.height // 18
+    available_width = image.width // 2 - margin - 2 * padding
     for index, label in enumerate(labels):
         while len(label) > 4 and draw.textlength(label, font=font) > available_width:
             label = f"{label[:-4].rstrip()}..."
         labels[index] = label
-    right, bottom = image.width - margin, image.height - margin
-    metadata_top: float = bottom
-    if labels:
-        label = "\n".join(labels)
-        spacing = max(2, padding // 2)
-        box = draw.multiline_textbbox((0, 0), label, font=font, spacing=spacing, align="right")
-        width, height = box[2] - box[0], box[3] - box[1]
-        metadata_top = bottom - height - padding * 2
-        draw.rounded_rectangle(
-            (right - width - padding * 2, metadata_top, right, bottom),
-            radius=padding,
-            fill=(0, 0, 0, 155),
-        )
-        draw.multiline_text(
-            (right - padding - width, bottom - padding - height - box[1]),
-            label,
-            font=font,
-            fill=(255, 255, 255, 235),
-            spacing=spacing,
-            align="right",
-        )
-    if time_label is not None:
-        while len(time_label) > 4 and draw.textlength(time_label, font=time_font) > available_width:
-            time_label = f"{time_label[:-4].rstrip()}..."
-        box = draw.textbbox((0, 0), time_label, font=time_font)
-        width, height = box[2] - box[0], box[3] - box[1]
-        time_bottom = metadata_top - max(10, padding * 4 // 3)
+    align = "left" if position.endswith("left") else "right"
+    text = "\n".join(labels)
+    spacing = padding // 2
+    box = draw.multiline_textbbox((0, 0), text, font=font, spacing=spacing, align=align)
+    width = box[2] - box[0] + 2 * padding
+    height = box[3] - box[1] + 2 * padding if labels else 0
+    clock_box = draw.textbbox((0, 0), device_time or "", font=time_font)
+    clock_height = clock_box[3] - clock_box[1] if device_time else 0
+    gap = padding * 4 // 3 if labels and device_time else 0
+    top = (
+        margin
+        if position.startswith("top")
+        else image.height - margin - height - gap - clock_height
+    )
+    if device_time:
+        x = margin if align == "left" else image.width - margin - (clock_box[2] - clock_box[0])
         draw.text(
-            (right - width, time_bottom - height - box[1]),
-            time_label,
+            (x, top - clock_box[1]),
+            device_time,
             font=time_font,
             fill=(255, 255, 255, 220),
             stroke_width=max(1, padding // 4),
             stroke_fill=(0, 0, 0, 150),
+        )
+        top += clock_height + gap
+    if labels:
+        left = margin if align == "left" else image.width - margin - width
+        draw.rounded_rectangle(
+            (left, top, left + width, top + height), radius=padding, fill=(0, 0, 0, 155)
+        )
+        draw.multiline_text(
+            (left + padding, top + padding - box[1]),
+            text,
+            font=font,
+            fill=(255, 255, 255, 235),
+            spacing=spacing,
+            align=align,
         )
 
 
@@ -590,9 +644,16 @@ def _draw_web_qr(
     image: Image.Image,
     qr: Image.Image,
     placement: QrPlacement = DEFAULT_QR_PLACEMENT,
+    caption: bool = False,
 ) -> None:
     padding = max(2, qr.width // 12)
     width, height = qr.width + padding * 2, qr.height + padding * 2
+    label = "Scan to control\nthe slideshow"
+    font = ImageFont.load_default(size=image.height // 42)
+    if caption:
+        text_width = max(font.getlength(line) for line in label.splitlines())
+        width = max(width, round(text_width) + 2 * padding)
+        height += image.height // 16
     left = (
         placement.inset_x
         if placement.position.endswith("left")
@@ -620,10 +681,22 @@ def _draw_web_qr(
         (0, 0, width - 1, height - 1), radius=max(4, padding * 2), fill=background
     )
     qr_surface = Image.new("RGBA", qr.size, (255, 255, 255, 255))
-    badge.paste(qr_surface, (padding, padding))
+    offset = ((width - qr.width) // 2, padding)
+    badge.paste(qr_surface, offset)
     module_mask = ImageOps.invert(qr.convert("L"))
     modules = Image.new("RGBA", qr.size, (0, 0, 0, 255))
-    badge.paste(modules, (padding, padding), module_mask)
+    badge.paste(modules, offset, module_mask)
+    if caption:
+        draw.multiline_text(
+            (width // 2, qr.height + padding + image.height // 32),
+            label,
+            font=font,
+            anchor="mm",
+            align="center",
+            fill="white",
+            stroke_width=max(1, image.height // 720),
+            stroke_fill="black",
+        )
     image.paste(badge, (left, top), badge)
 
 

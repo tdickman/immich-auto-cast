@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from cast_immich.cast import CastEvent, EventKind, MediaStatus, ReceiverStatus
-from cast_immich.config import RotationSettings
+from cast_immich.config import Presentation, RotationSettings
 from cast_immich.coordinator import Command, CommandResult, Coordinator, State
 from cast_immich.history import DisplayRecord, HistoryState
 from cast_immich.immich import (
@@ -200,6 +200,41 @@ async def test_qr_placement_is_forwarded_to_media_relay() -> None:
         "web_qr_lossless": True,
         "web_qr_quiet_zone": 0,
     }
+
+
+async def test_periodic_qr_and_pair_consumption() -> None:
+    companion = Asset(UUID(int=12))
+    third = Asset(UUID(int=13))
+
+    class PairRelay(Relay):
+        async def mint_media(self, asset: Asset, **options: object) -> tuple[str, str]:
+            assert options["companion"] == companion.id
+            assert options["show_web_qr"]
+            return await self.mint(asset.id)
+
+        def companion_for(self, url: str) -> UUID:
+            return companion.id
+
+    settings = RotationSettings(
+        20,
+        3,
+        15,
+        25,
+        50,
+        show_web_qr=True,
+        presentation=Presentation(web_qr_every=3, pair_portraits=True),
+    )
+    coordinator = Coordinator(
+        asyncio.Queue(), Selector(), PairRelay(), Cast(), settings, INSTALLATION_ID, 15
+    )
+    coordinator._upcoming.extend([Asset(ASSET_ID), companion, third])
+    await coordinator._prepare(1, 1, "idle")
+    prepared = await coordinator.queue.get()
+    assert prepared.upcoming[0] == third
+    assert not coordinator._frame_options(None, preload=True).get("show_web_qr")
+    coordinator._confirmed_frames = 2
+    assert not coordinator._frame_options(None).get("show_web_qr")
+    assert coordinator._frame_options(None, preload=True)["show_web_qr"]
 
 
 def event(
