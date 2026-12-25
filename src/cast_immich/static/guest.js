@@ -11,17 +11,17 @@ const messages = {
     "Rejoindre le diaporama",
   ],
   wifi: [
-    "Connect to your host’s Wi-Fi. Scan the TV’s QR code or ask your host for a room code.",
-    "Conéctate al wifi de tu anfitrión. Escanea el código QR del televisor o pide el código de la sala.",
-    "Connectez-vous au Wi-Fi de votre hôte. Scannez le QR code de la TV ou demandez le code de la pièce.",
+    "Connect to your host’s Wi-Fi, then scan the TV’s QR code or tap Join.",
+    "Conéctate al wifi de tu anfitrión y escanea el código QR del televisor o pulsa Entrar.",
+    "Connectez-vous au Wi-Fi de votre hôte et scannez le QR code de la TV ou appuyez sur Rejoindre.",
   ],
-  code: ["Room code", "Código de sala", "Code de la pièce"],
+  device: ["Choose TV", "Elegir televisor", "Choisir la TV"],
   join: ["Join", "Entrar", "Rejoindre"],
   leave: ["Leave", "Salir", "Quitter"],
   expired: [
-    "This code or session expired. Scan again or ask for a new code.",
-    "El código o la sesión ha caducado. Vuelve a escanear o pide otro código.",
-    "Code ou session expiré. Scannez à nouveau ou demandez un autre code.",
+    "Session expired. Tap Join to reconnect.",
+    "La sesión ha caducado. Pulsa Entrar para volver a conectarte.",
+    "Session expirée. Appuyez sur Rejoindre pour vous reconnecter.",
   ],
   error: [
     "Check your Wi-Fi and try again.",
@@ -131,13 +131,13 @@ function reset(message = "", connecting = false) {
     "name",
     "source",
     "room",
+    "devices",
   ])
     $(key).replaceChildren();
   $("remote").hidden = $("albums").hidden = $("collection").hidden = true;
   $("connecting").hidden = !connecting;
   $("welcome").hidden = connecting;
   $("error").textContent = message;
-  $("code").value = "";
   $("query").value = "";
   $("search-error").textContent = "";
 }
@@ -151,7 +151,7 @@ async function api(path, token, body = {}) {
           headers: {
             "Content-Type": "application/json",
             "X-Cast-Immich-Request": "1",
-            "X-CSRF-Token": token,
+            ...(token ? { "X-CSRF-Token": token } : {}),
           },
           body: JSON.stringify(body),
         },
@@ -264,6 +264,16 @@ function render(data) {
   $("welcome").hidden = true;
   $("remote").hidden = false;
   $("room").textContent = data.room;
+  const devices = $("devices");
+  if (!previous || JSON.stringify(previous.rooms) !== JSON.stringify(data.rooms)) {
+    devices.replaceChildren(
+      ...Object.entries(data.rooms).map(([id, name]) => new Option(name, id)),
+    );
+    devices.hidden = devices.length < 2;
+    $("room").hidden = !devices.hidden;
+  }
+  devices.value = data.room_id;
+  devices.disabled = busy;
   let status = t(
     !data.current ? "waiting" : data.playing ? "playing" : "paused",
   );
@@ -345,10 +355,10 @@ async function action(path, body) {
     if (state) await refresh();
   }
 }
-async function join(code) {
+async function join(room) {
   reset("", true);
   try {
-    await api("join", code.trim().toLowerCase());
+    await api(room ? `join?room=${encodeURIComponent(room)}` : "join", null);
     history.replaceState(null, "", "/g");
     await refresh();
   } catch (e) {
@@ -404,10 +414,9 @@ async function browse(number, item = browsing) {
     $("albums").ariaBusy = "false";
   }
 }
-$("join").onsubmit = (e) => {
-  e.preventDefault();
-  join($("code").value);
-};
+$("join").onclick = () => join();
+$("devices").setAttribute("aria-label", t("device"));
+$("devices").onchange = () => join($("devices").value);
 $("query").placeholder = t("example");
 $("query").oninput = () => {
   $("submit-search").disabled = busy || !$("query").value.trim();
@@ -481,11 +490,5 @@ window.addEventListener("beforeinstallprompt", (e) => {
     $("install").hidden = true;
   };
 });
-function scan() {
-  const code = new URLSearchParams(location.hash.slice(1)).get("join");
-  if (code) join(code);
-  else if (location.pathname === "/g") refresh();
-  else reset();
-}
-window.addEventListener("hashchange", scan);
-scan();
+if (location.pathname === "/g") join(new URLSearchParams(location.search).get("room"));
+else reset();

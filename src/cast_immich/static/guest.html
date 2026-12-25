@@ -23,25 +23,14 @@
       <section id="welcome" hidden>
         <h1 data-t="welcome">Join the slideshow</h1>
         <p data-t="wifi">
-          Connect to your host’s Wi-Fi, then scan the TV’s QR code or ask your
-          host for a room code.
+          Connect to your host’s Wi-Fi, then scan the TV’s QR code or tap Join.
         </p>
-        <form id="join">
-          <label
-            ><span data-t="code">Room code</span
-            ><input
-              id="code"
-              required
-              autocomplete="one-time-code"
-              autocapitalize="off"
-              maxlength="16"
-              spellcheck="false" /></label
-          ><button class="primary" data-t="join">Join</button>
-        </form>
+        <button id="join" class="primary" data-t="join">Join</button>
       </section>
       <section id="remote" hidden>
         <div class="row">
           <h1 id="room"></h1>
+          <select id="devices" hidden></select>
           <button id="leave" data-t="leave"></button>
         </div>
         <div class="now">

@@ -49,12 +49,20 @@ class Guests:
     def __init__(
         self,
         supervisor: RuntimeSupervisor,
-        check: Callable[[web.Request, str], web.Response | None],
+        check: Callable[[web.Request, str | None], web.Response | None],
     ):
         self.supervisor = supervisor
         self.check = check
         self.sessions: dict[str, Session] = {}
         self.limit = asyncio.Semaphore(4)
+
+    def shared_rooms(self, graph: ServiceGraph) -> dict[str, str]:
+        shared = {
+            room["id"]
+            for room in self.supervisor.config_snapshot.form_values["outputs"]
+            if room["show_web_qr"]
+        }
+        return {o.id: o.name for o in graph.output_snapshots if o.id in shared}
 
     async def handle(self, request: web.Request) -> web.Response:
         graph = self.supervisor.guest_graph
@@ -69,10 +77,17 @@ class Guests:
         action = request.match_info["action"]
         session = self.sessions.get(request.cookies.get(COOKIE, ""))
         if action == "join" and request.method == "POST":
-            code = request.headers.get("X-CSRF-Token", "").strip().lower()
-            room = graph.invites.resolve(code)
-            if not room or self.check(request, code) is not None:
-                raise web.HTTPUnauthorized
+            failure = self.check(request, None)
+            if failure is not None:
+                return failure
+            rooms = self.shared_rooms(graph)
+            room = request.query.get("room")
+            if room is None:
+                room = session.room if session and session.room in rooms else next(iter(rooms), "")
+            if room not in rooms:
+                raise web.HTTPNotFound
+            if session and session.room == room:
+                return web.json_response({"joined": True})
             if session:
                 self.sessions.pop(request.cookies[COOKIE], None)
             if len(self.sessions) >= 256:
@@ -157,6 +172,8 @@ class Guests:
             return web.json_response(
                 {
                     "room": output.name,
+                    "room_id": room,
+                    "rooms": self.shared_rooms(graph),
                     "csrf": s.csrf,
                     "controls": allowed,
                     "playing": c.rotation_enabled,

@@ -169,14 +169,12 @@ function renderNextPhotoCountdown() {
 function renderInvite(invite) {
   const panel = document.querySelector("#room-invite");
   panel.hidden = !invite || state.disconnectedSince !== null;
-  const code = document.querySelector("#room-code");
   const address = document.querySelector("#guest-address");
   if (panel.hidden) {
-    code.textContent = address.textContent = "";
+    address.textContent = "";
     address.removeAttribute("href");
     return;
   }
-  if (code.textContent !== invite.code) code.textContent = invite.code;
   if (address.textContent !== invite.address) {
     address.textContent = invite.address;
     address.href = invite.address;
@@ -186,7 +184,7 @@ function renderInvite(invite) {
 document.querySelector("#copy-invite").addEventListener("click", async () => {
   const invite = state.outputs.get(state.selectedOutputId)?.invite;
   if (!invite || state.disconnectedSince !== null) return;
-  const url = `${invite.address}#join=${invite.code}`;
+  const url = invite.address;
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(url);
@@ -745,7 +743,7 @@ function makeOutputSettingsRow(output) {
   );
   const hint = document.createElement("p");
   hint.className = "field-hint";
-  hint.textContent = "Anyone with the code can see the current photo for two hours. Playback controls let guests search the full Immich library and display photos outside shared albums. The shared album list limits browsing and album selection. Saving settings ends guest sessions.";
+  hint.textContent = "Anyone who can reach the guest remote can switch between all rooms with guest QR enabled. Playback controls let guests search the full Immich library and display photos outside shared albums. The shared album list limits browsing and album selection. Saving settings ends guest sessions.";
   const albums = document.createElement("details");
   const chooser = document.createElement("summary");
   chooser.textContent = "Choose shared albums";
@@ -783,13 +781,13 @@ function makeOutputSettingsRow(output) {
   invite.type = "button";
   invite.className = "inline-button";
   invite.hidden = !output.show_web_qr;
-  invite.textContent = "Get guest address and room code";
+  invite.textContent = "Get guest link";
   const link = document.createElement("p");
   link.setAttribute("role","status");
   invite.onclick = async () => {
     try {
       const data = await request(outputPath(output.id,"/invite"));
-      link.textContent = `${data.address} · ${data.code} · Valid for at least 30 minutes`;
+      link.textContent = data.address;
     } catch { link.textContent = "Save the room with guest QR enabled first."; }
   };
   sharing.append(legend,hint,permissions,albums,invite,link);

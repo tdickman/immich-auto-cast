@@ -58,7 +58,6 @@ main { width: min(1240px, calc(100% - 2.5rem)); margin: 2rem auto 4rem; }
 }
 #room-invite > div { min-width: 0; }
 .invite-label { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .9rem; }
-#room-code { font: bold 1.3rem var(--mono); letter-spacing: .08em; user-select: all; }
 #guest-address { color: var(--accent-dark); }
 #copy-invite { margin: 0 0 0 auto; }
 @media (max-width: 520px) { #copy-invite { width: 100%; } }

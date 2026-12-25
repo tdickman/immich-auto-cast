@@ -129,9 +129,7 @@ def create_management_app(
             for o in supervisor.config_snapshot.form_values["outputs"]
         ):
             raise web.HTTPNotFound
-        return web.json_response(
-            {"address": graph.invites.address, "code": graph.invites.code(room)}
-        )
+        return web.json_response({"address": graph.invites.url(room)})
 
     async def script(_request: web.Request) -> web.Response:
         return _static_response("app.js", "text/javascript")
@@ -154,10 +152,7 @@ def create_management_app(
             if shared and (graph := supervisor.guest_graph):
                 for output in payload["outputs"]:
                     if output["id"] in shared:
-                        output["invite"] = {
-                            "address": graph.invites.address,
-                            "code": graph.invites.code(output["id"]),
-                        }
+                        output["invite"] = {"address": graph.invites.url(output["id"])}
         return web.json_response(payload)
 
     async def config(request: web.Request) -> web.Response:
@@ -601,7 +596,7 @@ class ManagementServer:
 
 
 def _mutation_failure(
-    request: web.Request, csrf_token: str, allowed_hosts: set[str] | None
+    request: web.Request, csrf_token: str | None, allowed_hosts: set[str] | None
 ) -> web.Response | None:
     if not _origin_is_same(request, allowed_hosts):
         return _error(403, "invalid_origin", "same-origin request required")
@@ -609,7 +604,9 @@ def _mutation_failure(
         return _error(415, "invalid_content_type", "application/json required")
     if request.headers.get(MUTATION_HEADER) != "1":
         return _error(403, "invalid_request_header", "request header required")
-    if not secrets.compare_digest(request.headers.get(CSRF_HEADER, ""), csrf_token):
+    if csrf_token is not None and not secrets.compare_digest(
+        request.headers.get(CSRF_HEADER, ""), csrf_token
+    ):
         return _error(403, "invalid_csrf", "valid CSRF token required")
     return None
 

@@ -149,7 +149,7 @@ def test_zero_opacity_hides_only_the_qr_surround() -> None:
 
 
 def test_web_qr_accepts_guest_url() -> None:
-    qr = _make_qr("http://192.168.1.5:8080/g#join=0123456789ab")
+    qr = _make_qr("http://192.168.1.5:8080/g?room=living-room")
 
     assert qr.width > 0
 
@@ -158,7 +158,7 @@ async def test_cached_frames_keep_room_invitations_separate() -> None:
     relay = ImageRelay(
         settings(),
         Source(Preview(image_bytes((640, 360)), "image/png")),
-        dashboard_url=lambda room: f"http://192.168.1.5:8080/g#join={room}",
+        dashboard_url=lambda room: f"http://192.168.1.5:8080/g?room={room}",
     )
     await relay.preload(ASSET_ID, room="hall", show_web_qr=True)
     await relay.mint(ASSET_ID, room="kitchen", show_web_qr=True)
